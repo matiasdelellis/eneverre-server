@@ -58,10 +58,19 @@ func TestRefreshReuseDetection(t *testing.T) {
 		t.Fatalf("decode first refresh: %v", err)
 	}
 
-	// An immediate replay of R1 is the retry path (lost response): refused,
-	// but the freshly rotated R2 must stay usable.
-	if w := refreshForTest(t, a, first.RefreshToken); w.Code != http.StatusUnauthorized {
-		t.Fatalf("immediate replay = %d, want 401", w.Code)
+	// An immediate replay of R1 is the retry path (lost response): it gets
+	// back the pair the first rotation minted, without rotating again, and
+	// that R2 stays usable.
+	w = refreshForTest(t, a, first.RefreshToken)
+	if w.Code != http.StatusOK {
+		t.Fatalf("immediate replay = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var replayed refreshTestPair
+	if err := json.Unmarshal(w.Body.Bytes(), &replayed); err != nil {
+		t.Fatalf("decode replay: %v", err)
+	}
+	if replayed != second {
+		t.Fatalf("immediate replay returned %+v, want the already-minted %+v", replayed, second)
 	}
 	w = refreshForTest(t, a, second.RefreshToken)
 	if w.Code != http.StatusOK {

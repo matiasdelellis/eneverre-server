@@ -284,7 +284,8 @@ paths:
         Rotates both secrets in place on the same row and slides both expiries
         forward. Password and device (TV) sessions can both renew. A consumed
         refresh token replayed within 30 s is treated as a lost-response retry
-        (401, session kept); a later replay is treated as theft and revokes the
+        (200 with the pair that rotation already minted, without rotating
+        again); a later replay is treated as theft and revokes the
         whole session.
       security: []
       requestBody:

@@ -155,10 +155,13 @@ type refreshRequest struct {
 }
 
 // refreshReuseGrace bounds how long a just-consumed refresh token may be
-// presented again without being treated as theft. The web/Android clients
-// retry once on a lost response; a genuine retry lands within this window and
-// is refused without revoking the freshly rotated session. A replay after the
-// window revokes the whole session instead.
+// presented again without being treated as theft. A client whose refresh
+// response was lost (timeout, network switch, OkHttp silently resending the
+// POST) still holds the consumed token; a retry within this window is answered
+// with the pair that rotation already minted, so the client recovers instead
+// of being logged out. (Refusing it would not save the session either: the
+// client never saw the new pair.) A replay after the window revokes the whole
+// session instead.
 const refreshReuseGrace = 30 * time.Second
 
 // handleRefresh exchanges a valid refresh token for a fresh access token,
@@ -198,15 +201,20 @@ func (a *App) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	if n, _ := res.RowsAffected(); n != 1 {
 		// Nothing rotated: the token is unknown, expired, or was already
 		// consumed. If it matches a recent refresh_prev it is a replay; inside
-		// the retry grace just refuse it, outside revoke the session so a
-		// stolen token cannot keep the attacker logged in.
+		// the retry grace hand back the pair that rotation minted (the row
+		// still holds it, since refresh_prev only names the token consumed by
+		// the latest rotation), outside revoke the session so a stolen token
+		// cannot keep the attacker logged in.
 		var id int64
 		var username sql.NullString
 		var usedAt sql.NullInt64
+		var curToken, curRefresh sql.NullString
+		var curExpires, curRefreshExpires sql.NullInt64
 		err := a.db.QueryRow(
-			"SELECT id, username, refresh_prev_used_at FROM tokens WHERE refresh_prev = ?",
+			"SELECT id, username, refresh_prev_used_at, token, expires_at, refresh_token, refresh_expires_at "+
+				"FROM tokens WHERE refresh_prev = ?",
 			req.RefreshToken,
-		).Scan(&id, &username, &usedAt)
+		).Scan(&id, &username, &usedAt, &curToken, &curExpires, &curRefresh, &curRefreshExpires)
 		switch {
 		case err == nil:
 			replayedLate := !usedAt.Valid || now-usedAt.Int64 > int64(refreshReuseGrace.Seconds())
@@ -214,8 +222,14 @@ func (a *App) handleRefresh(w http.ResponseWriter, r *http.Request) {
 				_, _ = a.db.Exec("DELETE FROM tokens WHERE id = ?", id)
 				a.secLog.event(secLogIP(a.proxyTrust.clientIP(r), r),
 					"authentication_failure", username.String, r.URL.Path, "refresh_token_reuse")
+				httpError(w, http.StatusUnauthorized, "Invalid refresh token")
+				return
 			}
-			httpError(w, http.StatusUnauthorized, "Invalid refresh token")
+			if !curToken.Valid || !curRefresh.Valid {
+				httpError(w, http.StatusUnauthorized, "Invalid refresh token")
+				return
+			}
+			a.writeRefreshResponse(w, curToken.String, curExpires.Int64, curRefresh.String, curRefreshExpires.Int64)
 			return
 		case err != sql.ErrNoRows:
 			httpError(w, http.StatusInternalServerError, "Could not refresh session")
@@ -229,11 +243,16 @@ func (a *App) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusUnauthorized, "Invalid refresh token")
 		return
 	}
+	a.writeRefreshResponse(w, newToken, expiresAt, newRefresh, newRefreshExpiresAt)
+}
+
+// writeRefreshResponse answers a refresh with the session's current pair.
+func (a *App) writeRefreshResponse(w http.ResponseWriter, token string, expiresAt int64, refresh string, refreshExpiresAt int64) {
 	response := map[string]any{
-		"token":              newToken,
+		"token":              token,
 		"expires_at":         expiresAt,
-		"refresh_token":      newRefresh,
-		"refresh_expires_at": newRefreshExpiresAt,
+		"refresh_token":      refresh,
+		"refresh_expires_at": refreshExpiresAt,
 	}
 	// Include the effective role so clients that cache it (web/Android) can
 	// notice a role change without a fresh login. Best-effort: the session was
@@ -241,7 +260,7 @@ func (a *App) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	var role string
 	if err := a.db.QueryRow(
 		"SELECT COALESCE(NULLIF(t.role, ''), u.role) FROM tokens t "+
-			"JOIN users u ON u.username = t.username WHERE t.refresh_token = ?", newRefresh,
+			"JOIN users u ON u.username = t.username WHERE t.refresh_token = ?", refresh,
 	).Scan(&role); err == nil && role != "" {
 		response["role"] = role
 		response["is_admin"] = role == "admin"

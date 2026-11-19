@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -236,20 +237,31 @@ func TestRefreshRotationIsSingleUse(t *testing.T) {
 		t.Fatalf("insert token: %v", err)
 	}
 
-	do := func() int {
+	do := func() *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodPost, "/api/auth/refresh", strings.NewReader(`{"refresh_token":"refresh-me"}`))
 		a.handleRefresh(w, r)
-		return w.Code
+		return w
 	}
 
-	if code := do(); code != http.StatusOK {
-		t.Fatalf("first refresh = %d, want 200", code)
+	first := do()
+	if first.Code != http.StatusOK {
+		t.Fatalf("first refresh = %d, want 200", first.Code)
 	}
-	// The original refresh token has been consumed; presenting it again must fail
-	// rather than mint a second pair.
-	if code := do(); code != http.StatusUnauthorized {
-		t.Errorf("reused refresh token = %d, want 401", code)
+	// The original refresh token has been consumed; presenting it again (within
+	// the retry grace) must not mint a second pair: it gets the same one back.
+	second := do()
+	if second.Code != http.StatusOK {
+		t.Errorf("reused refresh token = %d, want 200 with the same pair", second.Code)
+	}
+	var p1, p2 struct {
+		Token        string `json:"token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	_ = json.Unmarshal(first.Body.Bytes(), &p1)
+	_ = json.Unmarshal(second.Body.Bytes(), &p2)
+	if p1.Token == "" || p1 != p2 {
+		t.Errorf("reused refresh token minted a different pair: %+v vs %+v", p1, p2)
 	}
 	var newRefresh sql.NullString
 	_ = a.db.QueryRow("SELECT refresh_token FROM tokens WHERE username='bob'").Scan(&newRefresh)

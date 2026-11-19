@@ -255,8 +255,8 @@ session; when omitted the field is NULL — older clients keep working unchanged
 Clients renew with `POST /api/auth/refresh` (`{"refresh_token": "..."}`), which
 rotates both secrets and slides both expiries **in place on the same row** — so
 the session count tracks logins, not refreshes. The consumed token is kept in
-`refresh_prev`: a replay within 30 s is a lost-response retry (401, session
-kept); a later replay revokes the row as theft. Device-login (TV) sessions get
+`refresh_prev`: a replay within 30 s is a lost-response retry (answered with
+the pair already minted, no new rotation); a later replay revokes the row as theft. Device-login (TV) sessions get
 the same access + refresh pair, but the token carries the user's current role
 (admin is clamped to ordinary `user`) and never grants administration; older
 TVs that ignore the new refresh fields keep re-pairing, new ones renew like a
