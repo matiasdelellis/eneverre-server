@@ -85,9 +85,9 @@ func ParseMotorPos(body []byte) (x, y float64, ok bool) {
 
 // Position reads the current motor position (d=j). The returned (xpos, ypos)
 // are in firmware-native steps; the caller is responsible for converting them
-// to pan/tilt in degrees using the camera's calibration. Used at startup to
-// prime the server-side position cache and on demand by /api/.../ptz/position
-// when the cache is cold.
+// to pan/tilt in degrees using the camera's calibration. Used to save the
+// current position as home/privacy and by the recalibrate handler after the
+// motor settles.
 func Position(host, apiKey string) (x, y float64, err error) {
 	url := fmt.Sprintf("%s/x/json-motor.cgi?d=j&token=%s", host, apiKey)
 	body, err := doGet(url, apiKey, 3*time.Second)

@@ -748,10 +748,11 @@ paths:
       responses:
         '200':
           description: >-
-            The camera's new position in degrees, same shape as
-            `GET .../ptz/position`. `pan`/`tilt` are omitted (empty object)
-            on the rare case the firmware didn't echo a position for this
-            move — the move itself still succeeded.
+            The camera's new position in degrees when the firmware echoed it
+            in the move response. Thingino's fire-and-forget move path answers
+            without a position, in which case `pan`/`tilt` are omitted (empty
+            object); the move itself still succeeded. Eneverre deliberately
+            does not issue a second `d=j` read on the move path.
           content:
             application/json:
               schema:
@@ -770,46 +771,6 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
 
-  /api/camera/{camera_id}/ptz/position:
-    get:
-      summary: Get the current PTZ position
-      description: >-
-        Returns the camera's last known motor position in degrees as
-        `{"pan": …, "tilt": …}`. The position is cached from the last
-        successful PTZ move (and primed at startup) and converted to degrees
-        using the camera's calibration. Returns 503 when the cache is cold
-        (no move recorded and the startup probe did not reach the camera) so
-        the caller can distinguish "no data" from a permanent failure.
-      parameters:
-        - $ref: '#/components/parameters/camera_id'
-      responses:
-        '200':
-          description: Current position in degrees
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [pan, tilt]
-                properties:
-                  pan:
-                    type: number
-                    description: Current pan in degrees
-                    example: 12.3
-                  tilt:
-                    type: number
-                    description: Current tilt in degrees
-                    example: -4.5
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '502':
-          $ref: '#/components/responses/BadGateway'
-        '503':
-          description: PTZ position is unknown — the camera has not been moved and the startup probe did not reach it
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Message'
-
   /api/camera/{camera_id}/ptz/home:
     post:
       summary: Move the camera to its home position (configured home_x/home_y)
@@ -819,7 +780,8 @@ paths:
         '200':
           description: >-
             The camera's new position in degrees, same shape as
-            `POST .../ptz/move`.
+            `POST .../ptz/move`, when the firmware echoed it. Empty object
+            otherwise; no extra position read is made.
           content:
             application/json:
               schema:
@@ -837,6 +799,79 @@ paths:
           description: Home position is not configured (home_x/home_y = -1)
         '404':
           $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/camera/{camera_id}/ptz/home/current:
+    put:
+      summary: Save the current PTZ position as home (admin)
+      description: >-
+        Reads the camera's motor position internally (`json-motor.cgi?d=j`),
+        converts it to degrees with the camera's calibration, rounds to one
+        decimal, and stores it as `home_x`/`home_y`. This is the server-side
+        replacement for a client reading the position and then PUTting the
+        whole camera config: no position endpoint is exposed. Admin only.
+      parameters:
+        - $ref: '#/components/parameters/camera_id'
+      responses:
+        '200':
+          description: The saved home position in degrees.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [home_x, home_y]
+                properties:
+                  home_x:
+                    type: number
+                    description: Saved home pan in degrees
+                    example: 180
+                  home_y:
+                    type: number
+                    description: Saved home tilt in degrees
+                    example: 90
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Camera is disabled
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/camera/{camera_id}/ptz/privacy/current:
+    put:
+      summary: Save the current PTZ position as the privacy position (admin)
+      description: >-
+        Reads the camera's motor position internally (`json-motor.cgi?d=j`),
+        converts it to degrees, rounds to one decimal, and stores it as
+        `privacy_x`/`privacy_y` — where the camera parks when privacy is
+        enabled. Admin only.
+      parameters:
+        - $ref: '#/components/parameters/camera_id'
+      responses:
+        '200':
+          description: The saved privacy position in degrees.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [privacy_x, privacy_y]
+                properties:
+                  privacy_x:
+                    type: number
+                    description: Saved privacy pan in degrees
+                    example: 180
+                  privacy_y:
+                    type: number
+                    description: Saved privacy tilt in degrees
+                    example: 0
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Camera is disabled
         '502':
           $ref: '#/components/responses/BadGateway'
 

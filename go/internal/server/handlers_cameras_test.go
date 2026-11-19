@@ -277,7 +277,6 @@ func TestUpdateCameraReseedsRuntimeState(t *testing.T) {
 		a.privacy = map[string]bool{}
 		a.schedOff = map[string]bool{}
 		a.talkCodecs = map[string][]string{}
-		a.ptzPos = map[string]ptzPos{}
 		a.heartbeats = map[string]heartbeatInfo{}
 		spec := camera.Spec{
 			ID: "cam1", Name: "Cam", Source: "rtsp://x/y", Enabled: enabled,
@@ -379,7 +378,6 @@ func TestUpdateCameraKeepsManualPrivacy(t *testing.T) {
 	a.privacy = map[string]bool{"cam1": true}
 	a.schedOff = map[string]bool{}
 	a.talkCodecs = map[string][]string{}
-	a.ptzPos = map[string]ptzPos{}
 	a.heartbeats = map[string]heartbeatInfo{}
 	spec := camera.Spec{ID: "cam1", Name: "Cam", Source: "rtsp://x/y", Enabled: true, Privacy: true}
 	spec.ApplyPTZDefaults()

@@ -22,7 +22,6 @@ func deleteTestApp(t *testing.T) (*App, int64) {
 	a.privacy = map[string]bool{}
 	a.schedOff = map[string]bool{}
 	a.talkCodecs = map[string][]string{}
-	a.ptzPos = map[string]ptzPos{}
 	a.heartbeats = map[string]heartbeatInfo{}
 	spec := camera.Spec{ID: "cam1", Name: "Cam", Source: "rtsp://x/y", Enabled: true}
 	spec.ApplyPTZDefaults()

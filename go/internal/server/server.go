@@ -176,19 +176,6 @@ type App struct {
 	talkCodecsMu sync.RWMutex
 	talkCodecs   map[string][]string
 
-	// ptzPos holds the last known motor position per camera, in pan/tilt
-	// degrees — the public unit. Converted from the firmware's steps at
-	// write time (see setPTZPos), using the camera's calibration current at
-	// that moment, so a later recalibration doesn't retroactively "move" an
-	// already-cached position. Seeded at startup by seedPTZPositions
-	// (best-effort: unreachable cameras stay empty) and updated by every
-	// successful PTZ move handler from the camera's echo, if any.
-	// GET /ptz/position returns the cached value as-is (503 when the camera
-	// has never reported). Guarded by ptzPosMu — the move handlers write on
-	// every call, so the hot path needs more than an atomic.
-	ptzPosMu sync.RWMutex
-	ptzPos   map[string]ptzPos
-
 	// heartbeats holds each thingino camera's last slow-heartbeat snapshot and
 	// when it was fetched, for the /api/status operator view (day/night mode,
 	// illuminators, motion, audio). Seeded at startup by seedHeartbeats and
@@ -212,12 +199,6 @@ type App struct {
 type heartbeatInfo struct {
 	HB *thingino.Heartbeat
 	At time.Time
-}
-
-// ptzPos is the cached last-known position for a single camera, in pan/tilt
-// degrees (see setPTZPos for the steps→degrees conversion).
-type ptzPos struct {
-	Pan, Tilt float64
 }
 
 // Token-lifetime defaults, used when nothing (flag/env/[auth]) sets them.
@@ -274,7 +255,6 @@ func New(cfg *config.Config, db *sql.DB, camStore *camera.Store, schedStore *sch
 		updatesRegistry:    updatesRegistry,
 		talk:               make(map[string]*backchannel.Session),
 		talkCodecs:         make(map[string][]string),
-		ptzPos:             make(map[string]ptzPos),
 		startedAt:          time.Now(),
 	}
 	if db != nil {
@@ -292,11 +272,6 @@ func New(cfg *config.Config, db *sql.DB, camStore *camera.Store, schedStore *sch
 	// Refresh the heartbeat cache on a slow cadence so the status view stays
 	// current without hammering the cameras.
 	go a.heartbeatLoop()
-	// Seed the PTZ position cache the same way: prime once at startup so the
-	// first /ptz/position request has something to return even before any move.
-	// Unreachable cameras leave the cache empty; the next move handler will
-	// fill it if the firmware echoes the position on d=g / d=x.
-	go a.seedPTZPositions()
 	// Discover per-camera talk codecs in the background, for the same reason: the
 	// RTSP probe must not delay serving, and unreachable cameras just report no
 	// codecs (clients then assume G.711).
@@ -668,64 +643,6 @@ func (a *App) heartbeatLoop() {
 	}
 }
 
-// seedPTZPositions reads each PTZ camera's motor position once at startup so
-// /ptz/position has something to return before any move has happened.
-// Cameras are probed concurrently (seedPTZPositionsFor forks), so a slow
-// probe on one camera doesn't block another's startup work. Unreachable
-// cameras leave the cache empty — the first move handler will populate it if
-// the firmware echoes the position on d=g/d=x, and a cold /ptz/position
-// returns 503 (transient state, not a permanent failure).
-func (a *App) seedPTZPositions() {
-	for _, c := range a.listCameras() {
-		a.seedPTZPositionsFor(c)
-	}
-}
-
-// seedPTZPositionsFor probes one thingino camera's motor position in the
-// background (no-op for non-PTZ or credential-less cameras). Called at
-// startup by seedPTZPositions and again when a camera is created or updated.
-// A concurrent move writing the cache is a benign last-write-wins race — the
-// cache itself is guarded by ptzPosMu.
-func (a *App) seedPTZPositionsFor(c camera.Camera) {
-	if !c.Enabled || !c.Capabilities.PTZ || c.ThinginoURL == "" || c.ThinginoAPIKey == "" {
-		return
-	}
-	go func() {
-		x, y, err := thingino.Position(c.ThinginoURL, c.ThinginoAPIKey)
-		if err != nil {
-			slog.Debug("ptz position seed failed", "camera", c.ID, "err", err)
-			return
-		}
-		a.setPTZPos(c, x, y)
-	}()
-}
-
-// setPTZPos converts (x, y) — firmware-native steps, using cam's calibration
-// — to pan/tilt degrees and stores that as the cached position for cam.ID.
-// The one place that writes a.ptzPos, so every caller (the startup seed, a
-// parsed move echo, a post-recalibration read) goes through the same lock
-// and the same conversion.
-func (a *App) setPTZPos(cam camera.Camera, x, y float64) {
-	pan, tilt := cam.PTZStepsToDegrees(x, y)
-	a.ptzPosMu.Lock()
-	a.ptzPos[cam.ID] = ptzPos{Pan: pan, Tilt: tilt}
-	a.ptzPosMu.Unlock()
-}
-
-// updatePTZPos parses a json-motor.cgi response and, if the firmware echoed
-// xpos/ypos, updates the cached position for cam. Silently no-ops when the
-// response doesn't carry a position (some firmwares only echo on d=j, not on
-// d=g/d=x) or when the fields aren't parseable as floats — the cache is then
-// stale-but-not-wrong, and a subsequent /ptz/position call will reflect that
-// honestly.
-func (a *App) updatePTZPos(cam camera.Camera, body []byte) {
-	x, y, ok := thingino.ParseMotorPos(body)
-	if !ok {
-		return
-	}
-	a.setPTZPos(cam, x, y)
-}
-
 // resolveStaticDir returns the on-disk directory to serve the web UI from, or
 // "" to use the copy embedded at build time. ENEVERRE_STATIC_DIR is the only
 // way to select one: point it at go/static to iterate on the UI without
@@ -777,8 +694,9 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/camera/{cam_id}", a.handleUpdateCamera)
 	mux.HandleFunc("DELETE /api/camera/{cam_id}", a.handleDeleteCamera)
 	mux.HandleFunc("POST /api/camera/{cam_id}/ptz/move", a.handlePTZMove)
-	mux.HandleFunc("GET /api/camera/{cam_id}/ptz/position", a.handlePTZPosition)
 	mux.HandleFunc("POST /api/camera/{cam_id}/ptz/home", a.handlePTZHome)
+	mux.HandleFunc("PUT /api/camera/{cam_id}/ptz/home/current", a.handlePTZSaveHome)
+	mux.HandleFunc("PUT /api/camera/{cam_id}/ptz/privacy/current", a.handlePTZSavePrivacy)
 	mux.HandleFunc("POST /api/camera/{cam_id}/ptz/recalibrate", a.handlePTZRecalibrate)
 	mux.HandleFunc("POST /api/camera/{cam_id}/privacy", a.handlePrivacy)
 	mux.HandleFunc("GET /api/camera/{cam_id}/settings", a.handleGetCameraSettings)
@@ -1355,11 +1273,12 @@ func (a *App) ptzGate(w http.ResponseWriter, r *http.Request) *camera.Camera {
 	return &cam
 }
 
-// proxyPTZMove gates the request, runs a firmware move, refreshes the cached
-// position from the response, and answers with the camera's position in the
-// public pan/tilt-degrees shape (see writePTZPosition) — never the vendor's
-// raw JSON, which carries firmware-native fields (xpos/ypos in steps, speed,
-// invert, code/result) that don't belong on the public API.
+// proxyPTZMove gates the request, runs a firmware move, and answers with the
+// position only when the camera echoed one for free — never the vendor's raw
+// JSON, which carries firmware-native fields (xpos/ypos in steps, speed,
+// invert, code/result) that don't belong on the public API. The position is
+// not cached: a move whose response omits it answers {} rather than making a
+// second camera call.
 func (a *App) proxyPTZMove(w http.ResponseWriter, r *http.Request, call func(cam camera.Camera) ([]byte, error)) {
 	cam := a.ptzGate(w, r)
 	if cam == nil {
@@ -1370,8 +1289,7 @@ func (a *App) proxyPTZMove(w http.ResponseWriter, r *http.Request, call func(cam
 		thinginoError(w, err)
 		return
 	}
-	a.updatePTZPos(*cam, body)
-	a.writePTZPosition(w, *cam)
+	writePTZPositionFromBody(w, *cam, body)
 }
 
 // handlePTZMove issues a relative move given pan/tilt in degrees — the
@@ -1387,71 +1305,117 @@ func (a *App) handlePTZMove(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// cachedPTZDegrees reads cam's cached position (if any), already in pan/tilt
-// degrees (see setPTZPos). ok is false when the cache is cold — never primed
-// at startup and no move has echoed a position yet.
-func (a *App) cachedPTZDegrees(cam camera.Camera) (pan, tilt float64, ok bool) {
-	a.ptzPosMu.RLock()
-	pos, cached := a.ptzPos[cam.ID]
-	a.ptzPosMu.RUnlock()
-	if !cached {
-		return 0, 0, false
-	}
-	return pos.Pan, pos.Tilt, true
+// writePTZPosition converts a motor position already in firmware steps to the
+// public {"pan","tilt"} degrees shape.
+func writePTZPosition(w http.ResponseWriter, cam camera.Camera, x, y float64) {
+	pan, tilt := cam.PTZStepsToDegrees(x, y)
+	writeJSON(w, http.StatusOK, map[string]float64{"pan": pan, "tilt": tilt})
 }
 
-// writePTZPosition writes cam's cached position as {"pan": …, "tilt": …} in
-// degrees — the public contract every endpoint that reports or changes PTZ
-// position uses. Writes {} (still 200) when the cache is cold: the request
-// that got here already succeeded on the firmware side, so a move without a
-// position echo is not an error, just data we don't have yet.
-func (a *App) writePTZPosition(w http.ResponseWriter, cam camera.Camera) {
-	pan, tilt, ok := a.cachedPTZDegrees(cam)
+// writePTZPositionFromBody parses a json-motor.cgi response and writes the
+// position when the camera echoed one. It writes {} otherwise: the move itself
+// succeeded, so a missing echo is missing data, not an error, and Eneverre
+// deliberately does not pay for a second d=j query on the move path.
+func writePTZPositionFromBody(w http.ResponseWriter, cam camera.Camera, body []byte) {
+	x, y, ok := thingino.ParseMotorPos(body)
 	if !ok {
 		writeJSON(w, http.StatusOK, map[string]float64{})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]float64{"pan": pan, "tilt": tilt})
+	writePTZPosition(w, cam, x, y)
 }
 
-// handlePTZPosition returns the last known motor position in degrees as
-// {"pan": …, "tilt": …}. The position is cached from the last successful PTZ
-// move (or primed at startup) and converted to degrees using the camera's
-// calibration; returns 503 when the cache is cold (no move has been
-// recorded and the startup probe did not reach the camera) so the caller
-// can distinguish "no data" from a permanent failure — unlike a move
-// response, there is no successful action here to soften a cold cache into.
-func (a *App) handlePTZPosition(w http.ResponseWriter, r *http.Request) {
-	cam := a.ptzGate(w, r)
-	if cam == nil {
+// handlePTZSaveHome stores the camera's current motor position as the
+// configured home position. The camera read and the camera-config write both
+// happen server-side — the client no longer needs to fetch a position and PUT
+// the whole camera config just to save a preset.
+func (a *App) handlePTZSaveHome(w http.ResponseWriter, r *http.Request) {
+	a.savePTZPosition(w, r, false)
+}
+
+// handlePTZSavePrivacy is handlePTZSaveHome for the configured privacy
+// position (where the camera parks itself when privacy is enabled).
+func (a *App) handlePTZSavePrivacy(w http.ResponseWriter, r *http.Request) {
+	a.savePTZPosition(w, r, true)
+}
+
+// savePTZPosition reads the current motor position, converts it to degrees
+// with the camera's calibration, rounds to one decimal (the same precision the
+// wizard and the Android app used), and persists it as home_x/home_y or
+// privacy_x/privacy_y. It is admin-only and serialized with camera mutations,
+// since it rewrites both the DB row and the in-memory camera entry.
+func (a *App) savePTZPosition(w http.ResponseWriter, r *http.Request, privacy bool) {
+	if a.requireAdmin(w, r) == nil {
 		return
 	}
-	pan, tilt, ok := a.cachedPTZDegrees(*cam)
+	id := r.PathValue("cam_id")
+	a.camMutateMu.Lock()
+	defer a.camMutateMu.Unlock()
+
+	cam, ok := a.getCamera(id)
+	if !ok || !cam.Capabilities.PTZ || cam.ThinginoURL == "" || cam.ThinginoAPIKey == "" {
+		httpError(w, http.StatusNotFound, "PTZ not available")
+		return
+	}
+	if !cam.Enabled {
+		httpError(w, http.StatusConflict, "camera is disabled")
+		return
+	}
+
+	x, y, err := thingino.Position(cam.ThinginoURL, cam.ThinginoAPIKey)
+	if err != nil {
+		thinginoError(w, err)
+		return
+	}
+	pan, tilt := cam.PTZStepsToDegrees(x, y)
+	pan = roundTenth(pan)
+	tilt = roundTenth(tilt)
+
+	spec, ok, err := a.camStore.GetSpec(id)
+	if err != nil {
+		slog.Error("save ptz position: read camera failed", "id", id, "err", err)
+		httpError(w, http.StatusInternalServerError, "could not read camera")
+		return
+	}
 	if !ok {
-		httpError(w, http.StatusServiceUnavailable, "PTZ position unknown — move the camera or wait for the startup probe")
+		httpError(w, http.StatusNotFound, "camera not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]float64{"pan": pan, "tilt": tilt})
+	if privacy {
+		spec.PrivacyX, spec.PrivacyY = pan, tilt
+	} else {
+		spec.HomeX, spec.HomeY = pan, tilt
+	}
+	if err := a.camStore.Update(spec); err != nil {
+		slog.Error("save ptz position: update camera failed", "id", id, "err", err)
+		httpError(w, http.StatusInternalServerError, "could not update camera")
+		return
+	}
+	a.updateCamera(spec.Camera())
+	slog.Info("ptz position saved", "camera", id, "privacy", privacy, "pan", pan, "tilt", tilt)
+
+	if privacy {
+		writeJSON(w, http.StatusOK, map[string]float64{"privacy_x": pan, "privacy_y": tilt})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]float64{"home_x": pan, "home_y": tilt})
 }
 
 // moveAbsDegrees issues an absolute move to (pan, tilt) in degrees —
 // converted to firmware x/y at call time using the camera's calibration, so
 // a misconfigured or stale-calibration camera never receives an unmapped
-// absolute move — and refreshes the cached position from the firmware echo.
-// The single copy of the convert + MoveAbs + cache-update recipe, shared by
-// the home handler and the privacy enable/disable moves.
+// absolute move. It returns the firmware's raw response so the home handler
+// can report the position when the camera echoed one; the privacy moves
+// ignore it. The single copy of the convert + MoveAbs recipe, shared by the
+// home handler and the privacy enable/disable moves.
 func (a *App) moveAbsDegrees(cam camera.Camera, pan, tilt float64) ([]byte, error) {
 	x, y := cam.PTZDegreesToSteps(pan, tilt)
-	body, err := thingino.MoveAbs(cam.ThinginoURL, cam.ThinginoAPIKey, x, y)
-	if err == nil {
-		a.updatePTZPos(cam, body)
-	}
-	return body, err
+	return thingino.MoveAbs(cam.ThinginoURL, cam.ThinginoAPIKey, x, y)
 }
 
 // handlePTZHome moves the camera to its configured home position
-// (home_x/home_y, in degrees) and answers with the resulting position, same
-// public shape as /ptz/move (see writePTZPosition) — not moveAbsDegrees's raw
+// (home_x/home_y, in degrees) and answers with the position when the camera
+// echoed one, same public shape as /ptz/move — not moveAbsDegrees's raw
 // vendor body.
 func (a *App) handlePTZHome(w http.ResponseWriter, r *http.Request) {
 	cam := a.ptzGate(w, r)
@@ -1462,20 +1426,20 @@ func (a *App) handlePTZHome(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusConflict, "Home position not configured for this camera")
 		return
 	}
-	if _, err := a.moveAbsDegrees(*cam, cam.HomeX, cam.HomeY); err != nil {
+	body, err := a.moveAbsDegrees(*cam, cam.HomeX, cam.HomeY)
+	if err != nil {
 		thinginoError(w, err)
 		return
 	}
-	a.writePTZPosition(w, *cam)
+	writePTZPositionFromBody(w, *cam, body)
 }
 
 // handlePTZRecalibrate runs the motor recalibration routine, which parks the
 // gimbal at a settled reference position (typically home) once it finishes —
 // but does not echo that position on d=r itself, so it's read back with a
-// separate d=j query and cached before responding, same public pan/tilt
-// shape as /ptz/move. A failed read-back doesn't fail the request (the
-// recalibration itself already succeeded); it just responds with {}, like a
-// move whose echo didn't include a position.
+// separate d=j query and reported in the same public pan/tilt shape as
+// /ptz/move. A failed read-back doesn't fail the request (the recalibration
+// itself already succeeded); it just responds with {}.
 func (a *App) handlePTZRecalibrate(w http.ResponseWriter, r *http.Request) {
 	cam := a.ptzGate(w, r)
 	if cam == nil {
@@ -1485,12 +1449,13 @@ func (a *App) handlePTZRecalibrate(w http.ResponseWriter, r *http.Request) {
 		thinginoError(w, err)
 		return
 	}
-	if x, y, err := thingino.Position(cam.ThinginoURL, cam.ThinginoAPIKey); err != nil {
+	x, y, err := thingino.Position(cam.ThinginoURL, cam.ThinginoAPIKey)
+	if err != nil {
 		slog.Debug("ptz position read-back after recalibrate failed", "camera", cam.ID, "err", err)
-	} else {
-		a.setPTZPos(*cam, x, y)
+		writeJSON(w, http.StatusOK, map[string]float64{})
+		return
 	}
-	a.writePTZPosition(w, *cam)
+	writePTZPosition(w, *cam, x, y)
 }
 
 // setManualPrivacyLocked records an operator-driven privacy state and bumps the
@@ -1563,7 +1528,7 @@ func (a *App) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 		// When enabling privacy, point the camera at its configured privacy
 		// position first (both coords default to -1 when unset, so >= 0 means
 		// set). moveAbsDegrees converts the stored degrees to firmware x/y at
-		// call time and keeps the position cache in sync from the d=x echo.
+		// call time.
 		if enable && cam.PrivacyX >= 0 && cam.PrivacyY >= 0 {
 			if _, moveErr := a.moveAbsDegrees(cam, cam.PrivacyX, cam.PrivacyY); moveErr != nil {
 				thinginoError(w, moveErr)

@@ -647,9 +647,10 @@ func clampAbs(v, limit float64) float64 {
 }
 
 // PTZStepsToDegrees converts a firmware x/y in steps into a pan/tilt in
-// degrees, using the same calibration. Used to render the cached
-// /ptz/position in the unit the public API speaks. The reported position is
-// always within the mechanical range, so no clamping is applied.
+// degrees, using the same calibration. Used to render the position echo some
+// firmwares return on a move, the recalibrate read-back, and the home/privacy
+// presets saved from the current position. The reported position is always
+// within the mechanical range, so no clamping is applied.
 func (c Camera) PTZStepsToDegrees(x, y float64) (pan, tilt float64) {
 	if c.PanSteps > 0 {
 		pan = x * float64(c.PanDegrees) / float64(c.PanSteps)

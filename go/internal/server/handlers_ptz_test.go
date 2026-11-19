@@ -24,7 +24,6 @@ func ptzTestApp(t *testing.T, thinginoSrv *httptest.Server, cam camera.Camera) *
 	}
 	a.cameras = []camera.Camera{cam}
 	a.privacy = map[string]bool{}
-	a.ptzPos = map[string]ptzPos{}
 	return a
 }
 
@@ -38,18 +37,22 @@ func doPTZ(t *testing.T, a *App, method, target, user, pass string) *httptest.Re
 	return w
 }
 
-// ptzTestServer returns an httptest server that captures the last query
-// string it saw and the (x, y) it parsed, and replies with the supplied
-// response body. The test can then assert on the request and parse the
-// body. Defaults to a json-motor.cgi?d=g-style echo.
+// ptzTestServer returns an httptest server that captures every query string
+// it saw and the (x, y) it parsed, and replies with the supplied response
+// body. The last-request fields are kept for the single-request tests; the
+// full request list lets a test assert that no extra d=j read was made.
 func ptzTestServer(t *testing.T, response string) (*httptest.Server, *ptzServerCapture) {
 	t.Helper()
 	cap := &ptzServerCapture{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cap.path = r.URL.Path
-		cap.d = r.URL.Query().Get("d")
-		cap.x = r.URL.Query().Get("x")
-		cap.y = r.URL.Query().Get("y")
+		req := ptzRequest{
+			path: r.URL.Path,
+			d:    r.URL.Query().Get("d"),
+			x:    r.URL.Query().Get("x"),
+			y:    r.URL.Query().Get("y"),
+		}
+		cap.requests = append(cap.requests, req)
+		cap.path, cap.d, cap.x, cap.y = req.path, req.d, req.x, req.y
 		w.WriteHeader(200)
 		_, _ = w.Write([]byte(response))
 	}))
@@ -57,8 +60,13 @@ func ptzTestServer(t *testing.T, response string) (*httptest.Server, *ptzServerC
 	return srv, cap
 }
 
+type ptzRequest struct {
+	path, d, x, y string
+}
+
 type ptzServerCapture struct {
 	path, d, x, y string
+	requests      []ptzRequest
 }
 
 // ptzCamera returns a PTZ-capable camera with the calibration defaults the
@@ -83,8 +91,8 @@ func ptzCamera() camera.Camera {
 // camera's calibration and the requested degrees, and the HTTP response is
 // the camera's new position in degrees — not the vendor's raw JSON.
 func TestHandlePTZMoveDegrees(t *testing.T) {
-	// Echo back a body with xpos/ypos so the position cache gets refreshed
-	// for the next /ptz/position test.
+	// Echo back a body with xpos/ypos the way master's json-motor.cgi does;
+	// ciao's fire-and-forget response is covered by TestHandlePTZMoveNoEcho.
 	srv, cap := ptzTestServer(t, `{"code":200,"result":"success","message":{"xpos":"200","ypos":"100","speed":"900","invert":"0"}}`)
 	a := ptzTestApp(t, srv, ptzCamera())
 
@@ -106,8 +114,9 @@ func TestHandlePTZMoveDegrees(t *testing.T) {
 		t.Errorf("y = %q (parsed %v); want ≈44.44", cap.y, gotY)
 	}
 
-	// The response must be {"pan","tilt"} in degrees, matching /ptz/position —
-	// not the firmware's raw {code, result, message: {xpos, ypos, speed, invert}}.
+	// The response must be {"pan","tilt"} in degrees — the same public shape
+	// used by the home and recalibrate handlers — not the firmware's raw
+	// {code, result, message: {xpos, ypos, speed, invert}}.
 	var got map[string]any
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -128,13 +137,14 @@ func TestHandlePTZMoveDegrees(t *testing.T) {
 	}
 }
 
-// TestHandlePTZMoveNoEcho: when the firmware doesn't echo a position (some
-// modes/firmwares only do on certain d= values) and the cache was cold
-// before this call, the move still succeeds (the firmware call worked) but
-// the response has no position to report — {} rather than an error, since
-// unlike GET /ptz/position there is no cold-cache failure to signal here.
+// TestHandlePTZMoveNoEcho: when the firmware doesn't echo a position (ciao's
+// fire-and-forget move path answers only {"code":200,...}), the move still
+// succeeds but the response has no position to report — {} rather than an
+// error, since the move itself succeeded and there is no camera failure to
+// signal. Crucially, the handler must not pay for a second d=j query just to
+// fill it.
 func TestHandlePTZMoveNoEcho(t *testing.T) {
-	srv, _ := ptzTestServer(t, `{"code":200,"result":"success"}`)
+	srv, cap := ptzTestServer(t, `{"code":200,"result":"success"}`)
 	a := ptzTestApp(t, srv, ptzCamera())
 
 	w := doPTZ(t, a, http.MethodPost, "/api/camera/cam1/ptz/move?pan=10&tilt=5", "alice", "alicepw")
@@ -148,13 +158,16 @@ func TestHandlePTZMoveNoEcho(t *testing.T) {
 	if len(got) != 0 {
 		t.Errorf("body = %v; want {} (no position known)", got)
 	}
+	if len(cap.requests) != 1 || cap.requests[0].d != "g" {
+		t.Errorf("requests = %+v; want only the d=g move (no d=j read-back)", cap.requests)
+	}
 }
 
 // TestHandlePTZMoveClamps pins the server-side range clamp: a pan larger
 // than half the mechanical range must land at the end of the axis, not at
 // the firmware-native NaN or beyond the gimbal's reach.
 func TestHandlePTZMoveClamps(t *testing.T) {
-	srv, cap := ptzTestServer(t, `{"code":200}`)
+	srv, cap := ptzTestServer(t, `{"code":200,"message":{"xpos":"200","ypos":"100"}}`)
 	a := ptzTestApp(t, srv, ptzCamera())
 
 	w := doPTZ(t, a, http.MethodPost, "/api/camera/cam1/ptz/move?pan=10000&tilt=0", "alice", "alicepw")
@@ -167,61 +180,127 @@ func TestHandlePTZMoveClamps(t *testing.T) {
 	}
 }
 
-// TestHandlePTZPosition pins the position-read contract: a fresh app with no
-// cache returns 503, a successful move refreshes the cache from the
-// response, and the position endpoint renders the cached value in degrees
-// using the camera's calibration.
-func TestHandlePTZPosition(t *testing.T) {
-	srv, _ := ptzTestServer(t, `{"code":200,"message":{"xpos":"200","ypos":"100"}}`)
-	a := ptzTestApp(t, srv, ptzCamera())
-
-	t.Run("cold cache returns 503", func(t *testing.T) {
-		w := doPTZ(t, a, http.MethodGet, "/api/camera/cam1/ptz/position", "alice", "alicepw")
-		if w.Code != http.StatusServiceUnavailable {
-			t.Errorf("status = %d, want 503", w.Code)
-		}
-	})
-
-	t.Run("move updates the cache and position returns degrees", func(t *testing.T) {
-		mw := doPTZ(t, a, http.MethodPost, "/api/camera/cam1/ptz/move?pan=10&tilt=5", "alice", "alicepw")
-		if mw.Code != http.StatusOK {
-			t.Fatalf("move status = %d, want 200", mw.Code)
-		}
-
-		w := doPTZ(t, a, http.MethodGet, "/api/camera/cam1/ptz/position", "alice", "alicepw")
-		if w.Code != http.StatusOK {
-			t.Fatalf("position status = %d, want 200; body=%s", w.Code, w.Body.String())
-		}
-		var got struct {
-			Pan, Tilt float64
-		}
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-			t.Fatalf("decode: %v", err)
-		}
-		// 200 steps / 2130 = 0.0939 -> 33.80° pan
-		// 100 steps / 1600 = 0.0625 -> 11.25° tilt
-		if got.Pan < 33.5 || got.Pan > 34.0 {
-			t.Errorf("pan = %v; want ≈33.80", got.Pan)
-		}
-		if got.Tilt < 11.0 || got.Tilt > 11.5 {
-			t.Errorf("tilt = %v; want ≈11.25", got.Tilt)
-		}
-	})
+// ptzStoreApp extends ptzTestApp with a real camera Store row and an admin
+// user, which the admin-only save-home/save-privacy endpoints need.
+func ptzStoreApp(t *testing.T, srv *httptest.Server, cam camera.Camera) *App {
+	t.Helper()
+	a := ptzTestApp(t, srv, cam)
+	insertUser(t, a.db, "admin", "adminpw", "admin")
+	a.camStore = camera.NewStore(a.db)
+	live, ok := a.getCamera(cam.ID)
+	if !ok {
+		t.Fatalf("camera %q not in memory", cam.ID)
+	}
+	spec := camera.Spec{
+		ID: live.ID, Name: live.Name, Source: "rtsp://example/stream",
+		Enabled: live.Enabled,
+		Privacy: live.Capabilities.Privacy, PTZ: live.Capabilities.PTZ,
+		ThinginoURL: live.ThinginoURL, ThinginoAPIKey: live.ThinginoAPIKey,
+		PanSteps: live.PanSteps, PanDegrees: live.PanDegrees,
+		TiltSteps: live.TiltSteps, TiltDegrees: live.TiltDegrees,
+		Width: live.Width, Height: live.Height,
+		HomeX: live.HomeX, HomeY: live.HomeY,
+		PrivacyX: live.PrivacyX, PrivacyY: live.PrivacyY,
+	}
+	if _, err := a.camStore.Create(spec, 1); err != nil {
+		t.Fatalf("camStore.Create: %v", err)
+	}
+	return a
 }
 
-// TestHandlePTZPositionRequiresCapability: a camera without the PTZ
-// capability (or thingino credentials) must not expose /ptz/position — the
-// same gate /ptz/move uses, so a misconfigured camera can't leak motor
-// status to a logged-in user.
-func TestHandlePTZPositionRequiresCapability(t *testing.T) {
-	srv, _ := ptzTestServer(t, `{"code":200}`)
-	cam := ptzCamera()
-	cam.Capabilities.PTZ = false
-	a := ptzTestApp(t, srv, cam)
+// TestHandlePTZSaveHome pins the server-side replacement for the old
+// client-side position-read + full camera-config update: the admin PUT reads
+// the camera internally, rounds the degrees, and stores them as
+// home_x/home_y.
+func TestHandlePTZSaveHome(t *testing.T) {
+	srv, cap := ptzTestServer(t, `{"code":200,"message":{"xpos":"1065","ypos":"800"}}`)
+	a := ptzStoreApp(t, srv, ptzCamera())
 
-	w := doPTZ(t, a, http.MethodGet, "/api/camera/cam1/ptz/position", "alice", "alicepw")
-	if w.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want 404", w.Code)
+	w := doPTZ(t, a, http.MethodPut, "/api/camera/cam1/ptz/home/current", "admin", "adminpw")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	var got map[string]float64
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	// 1065/2130*360 = 180° pan; 800/1600*180 = 90° tilt.
+	if got["home_x"] != 180 || got["home_y"] != 90 {
+		t.Errorf("saved home = %v; want {home_x:180, home_y:90}", got)
+	}
+	spec, ok, err := a.camStore.GetSpec("cam1")
+	if err != nil || !ok {
+		t.Fatalf("GetSpec: ok=%v err=%v", ok, err)
+	}
+	if spec.HomeX != 180 || spec.HomeY != 90 {
+		t.Errorf("stored home = %v/%v; want 180/90", spec.HomeX, spec.HomeY)
+	}
+	live, _ := a.getCamera("cam1")
+	if live.HomeX != 180 || live.HomeY != 90 {
+		t.Errorf("in-memory home = %v/%v; want 180/90", live.HomeX, live.HomeY)
+	}
+	if len(cap.requests) != 1 || cap.requests[0].d != "j" {
+		t.Errorf("requests = %+v; want a single d=j position read", cap.requests)
+	}
+}
+
+// TestHandlePTZSavePrivacy covers the privacy-position variant.
+func TestHandlePTZSavePrivacy(t *testing.T) {
+	srv, _ := ptzTestServer(t, `{"code":200,"message":{"xpos":"1065","ypos":"800"}}`)
+	a := ptzStoreApp(t, srv, ptzCamera())
+
+	w := doPTZ(t, a, http.MethodPut, "/api/camera/cam1/ptz/privacy/current", "admin", "adminpw")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	var got map[string]float64
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got["privacy_x"] != 180 || got["privacy_y"] != 90 {
+		t.Errorf("saved privacy = %v; want {privacy_x:180, privacy_y:90}", got)
+	}
+	spec, ok, err := a.camStore.GetSpec("cam1")
+	if err != nil || !ok {
+		t.Fatalf("GetSpec: ok=%v err=%v", ok, err)
+	}
+	if spec.PrivacyX != 180 || spec.PrivacyY != 90 {
+		t.Errorf("stored privacy = %v/%v; want 180/90", spec.PrivacyX, spec.PrivacyY)
+	}
+}
+
+// TestHandlePTZSavePositionRequiresAdmin: saving a preset rewrites camera
+// config, so a normal user must not be able to do it.
+func TestHandlePTZSavePositionRequiresAdmin(t *testing.T) {
+	srv, _ := ptzTestServer(t, `{"code":200,"message":{"xpos":"1065","ypos":"800"}}`)
+	a := ptzStoreApp(t, srv, ptzCamera())
+
+	w := doPTZ(t, a, http.MethodPut, "/api/camera/cam1/ptz/home/current", "alice", "alicepw")
+	if w.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want 403; body=%s", w.Code, w.Body.String())
+	}
+	spec, _, _ := a.camStore.GetSpec("cam1")
+	if spec.HomeX != 0 || spec.HomeY != 0 {
+		t.Errorf("home changed by a non-admin: %v/%v", spec.HomeX, spec.HomeY)
+	}
+}
+
+// TestHandlePTZSavePositionCameraError leaves the stored preset untouched
+// when the camera position can't be read.
+func TestHandlePTZSavePositionCameraError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	a := ptzStoreApp(t, srv, ptzCamera())
+
+	w := doPTZ(t, a, http.MethodPut, "/api/camera/cam1/ptz/home/current", "admin", "adminpw")
+	if w.Code != http.StatusBadGateway {
+		t.Errorf("status = %d, want 502; body=%s", w.Code, w.Body.String())
+	}
+	spec, _, _ := a.camStore.GetSpec("cam1")
+	if spec.HomeX != 0 || spec.HomeY != 0 {
+		t.Errorf("home changed after a camera failure: %v/%v", spec.HomeX, spec.HomeY)
 	}
 }
 
@@ -254,13 +333,6 @@ func TestHandlePTZRecalibrateReportsPosition(t *testing.T) {
 	// 1065 steps / 2130 * 360 = 180° pan; 800 steps / 1600 * 180 = 90° tilt.
 	if got["pan"] != 180 || got["tilt"] != 90 {
 		t.Errorf("pan/tilt = %v; want {pan:180, tilt:90}", got)
-	}
-
-	// The read-back position must also refresh the cache: /ptz/position
-	// should now answer without needing another move.
-	pw := doPTZ(t, a, http.MethodGet, "/api/camera/cam1/ptz/position", "alice", "alicepw")
-	if pw.Code != http.StatusOK {
-		t.Fatalf("position status = %d, want 200; body=%s", pw.Code, pw.Body.String())
 	}
 }
 
@@ -303,5 +375,31 @@ func TestHandlePTZHomeConvertsDegrees(t *testing.T) {
 	}
 	if got["pan"] != 180 || got["tilt"] != 90 {
 		t.Errorf("pan/tilt = %v; want {pan:180, tilt:90}", got)
+	}
+}
+
+// TestHandlePTZHomeNoEcho: ciao's json-motor.cgi answers an absolute move
+// with only a success envelope, so /ptz/home answers {} and must not make a
+// second d=j query just to fill in a position nobody displays.
+func TestHandlePTZHomeNoEcho(t *testing.T) {
+	srv, cap := ptzTestServer(t, `{"code":200,"result":"success"}`)
+	cam := ptzCamera()
+	cam.HomeX = 180
+	cam.HomeY = 90
+	a := ptzTestApp(t, srv, cam)
+
+	w := doPTZ(t, a, http.MethodPost, "/api/camera/cam1/ptz/home", "alice", "alicepw")
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	var got map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("body = %v; want {} (no position echo)", got)
+	}
+	if len(cap.requests) != 1 || cap.requests[0].d != "x" {
+		t.Errorf("requests = %+v; want only the d=x move (no d=j read-back)", cap.requests)
 	}
 }

@@ -276,7 +276,6 @@ func (a *App) handleCreateCamera(w http.ResponseWriter, r *http.Request) {
 	// Each seed is a no-op for a disabled camera (they check Enabled themselves,
 	// because heartbeatLoop calls them too), so no gate is needed here.
 	a.seedHeartbeatFor(cam)
-	a.seedPTZPositionsFor(cam)
 	a.seedTalkCodecsFor(cam)
 	// Apply the recording schedule immediately: a camera created off-hours must
 	// start paused, not wait for the next minute tick.
@@ -309,10 +308,10 @@ func (a *App) handleGetCameraConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 // dropCameraState clears every per-camera runtime cache (privacy, heartbeat,
-// talk codecs, PTZ position). Called when a camera is updated (the config the
-// caches were derived from may have changed) or deleted, so a new per-camera
-// cache only needs a line here to be handled by both. An update restores the
-// manual privacy flag itself afterwards (see handleUpdateCamera).
+// talk codecs). Called when a camera is updated (the config the caches were
+// derived from may have changed) or deleted, so a new per-camera cache only
+// needs a line here to be handled by both. An update restores the manual
+// privacy flag itself afterwards (see handleUpdateCamera).
 func (a *App) dropCameraState(id string) {
 	// First: a background seed that checks the generation after this bump
 	// discards its result, and one that checked before has already written —
@@ -328,9 +327,6 @@ func (a *App) dropCameraState(id string) {
 	a.heartbeatsMu.Lock()
 	delete(a.heartbeats, id)
 	a.heartbeatsMu.Unlock()
-	a.ptzPosMu.Lock()
-	delete(a.ptzPos, id)
-	a.ptzPosMu.Unlock()
 }
 
 // handleUpdateCamera edits an existing camera (admin only): it validates the
@@ -413,7 +409,6 @@ func (a *App) handleUpdateCamera(w http.ResponseWriter, r *http.Request) {
 	// Each seed is a no-op for a disabled camera (they check Enabled themselves,
 	// because heartbeatLoop calls them too), so no gate is needed here.
 	a.seedHeartbeatFor(cam)
-	a.seedPTZPositionsFor(cam)
 	a.seedTalkCodecsFor(cam)
 	// The schedule assignment may have changed (and RemoveCamera+AddCamera reset
 	// the engine's pause) — re-evaluate so the new schedule takes effect at once.

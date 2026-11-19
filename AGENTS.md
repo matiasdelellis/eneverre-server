@@ -380,7 +380,7 @@ All code lives under `go/` (module `eneverre`).
   optional `*media.Engine` set via `SetMediaEngine`, static FS, per-track
   update stores) and all handlers, split across `server.go` (also `GET
   /api/status`), `helpers.go`, `handlers_auth.go`, `handlers_cameras.go`
-  (camera CRUD/probe, PTZ move/home/recalibrate/position), `handlers_events.go`,
+  (camera CRUD/probe, PTZ move/home/recalibrate, save-current home/privacy), `handlers_events.go`,
   `handlers_live.go` (embedded engine's `live/info` and `live/stream`),
   `handlers_playback.go` (recordings list/get/timeline/gaps/HLS-VOD),
   `handlers_schedules.go` (recording-program CRUD + assignment),

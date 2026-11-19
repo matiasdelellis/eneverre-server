@@ -347,10 +347,10 @@ func TestPTZDeltaToSteps(t *testing.T) {
 	})
 }
 
-// TestPTZStepsToDegrees checks the inverse conversion used by /ptz/position:
-// firmware-native xpos/ypos land in the public pan/tilt unit through the same
-// calibration, and a zero calibration short-circuits to zero (rather than
-// producing NaN from a 0/0).
+// TestPTZStepsToDegrees checks the inverse conversion: firmware-native
+// xpos/ypos land in the public pan/tilt unit through the same calibration,
+// and a zero calibration short-circuits to zero (rather than producing NaN
+// from a 0/0).
 func TestPTZStepsToDegrees(t *testing.T) {
 	cam := Camera{PanSteps: 2130, PanDegrees: 360, TiltSteps: 1600, TiltDegrees: 180}
 	pan, tilt := cam.PTZStepsToDegrees(2130, 1600)

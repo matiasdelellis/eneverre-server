@@ -203,8 +203,8 @@ The REST surface is implemented and exercised: health, `GET /api/status`
 (admin-only operational snapshot: per-camera connected/recording/privacy,
 totals, and — when recording is enabled — the recording volume's disk
 headroom), login/logout/refresh, cameras (list + admin CRUD + probe), ptz
-(move/home/recalibrate/position — pan/tilt in degrees, never firmware
-steps), privacy (stops recording + transmission; lens blackout on Thingino),
+(move/home/recalibrate and save-current home/privacy — pan/tilt in degrees,
+never firmware steps), privacy (stops recording + transmission; lens blackout on Thingino),
 thumbnail, the device-login flow, events (webhook + list + delete),
 recording schedules (`/api/schedules` + `/api/schedule/{id}`, admin CRUD;
 a camera references one by id and is armed 24/7 without one), and the full
