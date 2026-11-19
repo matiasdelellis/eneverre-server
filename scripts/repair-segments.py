@@ -28,9 +28,13 @@ Usage:
   # one file, write
   ./repair-segments.py --file segment.mp4
 
-  # every segment the index says is longer than 3 minutes
+  # segments of the last 24 hours the index says are longer than 3 minutes
   ./repair-segments.py --db /path/index.db --min-duration 180 --dry-run
   ./repair-segments.py --db /path/index.db --min-duration 180
+
+  # the last 6 hours only, or (--hours 0) the whole index
+  ./repair-segments.py --db /path/index.db --hours 6
+  ./repair-segments.py --db /path/index.db --hours 0
 """
 
 import argparse
@@ -273,7 +277,7 @@ def _repair_mapped(path, data, dry_run, gap_seconds, verbose):
     return end_ns
 
 
-def repair_db(db_path, min_duration_s, dry_run, gap_seconds):
+def repair_db(db_path, min_duration_s, dry_run, gap_seconds, hours):
     backup = f"{db_path}.bak-{time.strftime('%Y%m%d-%H%M%S')}"
     if not dry_run:
         src = sqlite3.connect(db_path)
@@ -283,12 +287,21 @@ def repair_db(db_path, min_duration_s, dry_run, gap_seconds):
         src.close()
         print(f"index backup: {backup}")
 
+    # Only segments overlapping the last `hours` (by their indexed end, so one
+    # that started before the window but runs into it counts); 0 = everything.
+    cutoff_ns = 0
+    window = "in the whole index"
+    if hours > 0:
+        cutoff_ns = time.time_ns() - int(hours * 3600 * 1_000_000_000)
+        window = f"in the last {hours:g}h"
+
     con = sqlite3.connect(db_path)
     rows = con.execute(
-        "SELECT fpath, duration_ns FROM segments WHERE duration_ns > ? ORDER BY start_ns",
-        (int(min_duration_s * 1_000_000_000),),
+        "SELECT fpath, duration_ns FROM segments"
+        " WHERE duration_ns > ? AND start_ns + duration_ns > ? ORDER BY start_ns",
+        (int(min_duration_s * 1_000_000_000), cutoff_ns),
     ).fetchall()
-    print(f"{len(rows)} segment(s) over {min_duration_s}s")
+    print(f"{len(rows)} segment(s) over {min_duration_s}s {window}")
     repaired = 0
     for fpath, duration_ns in rows:
         if not os.path.isfile(fpath):
@@ -313,6 +326,9 @@ def main():
     ap.add_argument("--db", help="recordings index.db")
     ap.add_argument("--min-duration", type=float, default=180.0,
                     help="only segments whose index duration exceeds this (seconds, default 180)")
+    ap.add_argument("--hours", type=float, default=24.0,
+                    help="with --db, only segments overlapping the last N hours "
+                         "(default 24; 0 = the whole index)")
     ap.add_argument("--gap-seconds", type=float, default=DEFAULT_GAP_SECONDS,
                     help="a last sample longer than this is a stall (default 5)")
     ap.add_argument("--dry-run", action="store_true", help="print without writing")
@@ -322,7 +338,7 @@ def main():
         print(f"{args.file}")
         repair_file(args.file, dry_run=args.dry_run, gap_seconds=args.gap_seconds)
     elif args.db:
-        repair_db(args.db, args.min_duration, args.dry_run, args.gap_seconds)
+        repair_db(args.db, args.min_duration, args.dry_run, args.gap_seconds, args.hours)
     else:
         ap.error("use --file or --db")
 
