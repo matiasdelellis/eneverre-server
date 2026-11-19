@@ -636,6 +636,25 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
 
+  /api/discover:
+    get:
+      summary: Discover cameras on the local network (admin)
+      description: >-
+        Scans mDNS (`_thingino._tcp` and `_rtsp._tcp`) and ONVIF
+        WS-Discovery for camera candidates. Discovery is unauthenticated and
+        link-local; every candidate still needs credentials and a probe before
+        it can be created. Sightings of the same device are merged and list the
+        backends it could use. Admin only.
+      responses:
+        '200':
+          description: Discovered candidates and non-fatal scanner warnings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DiscoveryResult'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
   /api/camera/{camera_id}:
     put:
       summary: Update a camera (admin)
@@ -2698,6 +2717,70 @@ components:
             Horizontal field of view of the lens, in degrees. Used by the
             client to translate a pixel drag into a pan/tilt move. Defaults to
             113 (typical wide-angle lens on a 16:9 sensor).
+
+    DiscoveryCandidate:
+      type: object
+      description: >-
+        One device seen by local discovery. A device can advertise several
+        backends (for example a Thingino camera that also answers ONVIF and
+        RTSP); the wizard still probes it and collects credentials before
+        creating a camera.
+      required: [backends, host]
+      properties:
+        backends:
+          type: array
+          items:
+            type: string
+            enum: [thingino, onvif, rtsp]
+        name:
+          type: string
+          description: mDNS service instance, ONVIF scope name, or host fallback.
+        host:
+          type: string
+          description: Address to probe (IPv4 preferred).
+        hostname:
+          type: string
+          description: mDNS hostname (`.local` suffix omitted), when advertised.
+        port:
+          type: integer
+          description: HTTP/API port (Thingino and ONVIF).
+        rtsp_port:
+          type: integer
+          description: RTSP port advertised through mDNS `_rtsp._tcp`.
+        product:
+          type: string
+          description: Thingino `product` TXT field (firmware image id).
+        version:
+          type: string
+          description: Thingino `version` TXT field (build id).
+        streamer:
+          type: string
+          description: Thingino `streamer` TXT field (prudynt/raptor/strero).
+        onvif_xaddr:
+          type: string
+          description: ONVIF device service URL from WS-Discovery.
+        onvif_scopes:
+          type: array
+          items:
+            type: string
+        onvif_types:
+          type: array
+          items:
+            type: string
+
+    DiscoveryResult:
+      type: object
+      required: [candidates]
+      properties:
+        candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/DiscoveryCandidate'
+        warnings:
+          type: array
+          description: Non-fatal scanner failures (no multicast route, etc.).
+          items:
+            type: string
 
     Recording:
       type: object

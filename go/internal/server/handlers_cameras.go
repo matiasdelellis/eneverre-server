@@ -15,6 +15,7 @@ import (
 
 	"eneverre/internal/backchannel"
 	"eneverre/internal/camera"
+	"eneverre/internal/discovery"
 	"eneverre/internal/events"
 	"eneverre/internal/media"
 	"eneverre/internal/mediaauth"
@@ -512,6 +513,25 @@ func (a *App) handleProbeCamera(w http.ResponseWriter, r *http.Request) {
 		"height":      res.Height,
 		"backchannel": bc,
 	})
+}
+
+// handleDiscover scans the local network for camera candidates (admin only).
+// It runs mDNS (_thingino._tcp and _rtsp._tcp) and ONVIF WS-Discovery in
+// parallel. Candidates are unauthenticated hints: the wizard still has to
+// probe the device and collect credentials before creating a camera.
+func (a *App) handleDiscover(w http.ResponseWriter, r *http.Request) {
+	if a.requireAdmin(w, r) == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), discovery.DefaultTimeout)
+	defer cancel()
+	fn := a.discoverFn
+	if fn == nil {
+		fn = discovery.Discover
+	}
+	res := fn(ctx)
+	slog.Debug("camera discovery", "candidates", len(res.Candidates), "warnings", len(res.Warnings))
+	writeJSON(w, http.StatusOK, res)
 }
 
 // handleProbeThingino tests a Thingino camera's URL + API key (admin only)

@@ -192,6 +192,16 @@ All code lives under `go/` (module `eneverre`).
   session; the RTSP relay accepts only the path token. Nothing in the stock
   build mints an HTTP grant today (the RTSP path token is minted per request
   in `handlers_cameras.go`); the grant surface stays for integrations.
+- `go/internal/discovery` — local-network camera discovery for the admin
+  wizard: mDNS `_thingino._tcp` (product/version/streamer/HTTP port),
+  mDNS `_rtsp._tcp` (best-effort hint for generic cameras), and ONVIF
+  WS-Discovery (`239.255.255.250:3702`, Probe/ProbeMatches). Sightings of the
+  same device are merged into one candidate with a backend list; discovery is
+  unauthenticated and link-local, so the wizard still probes the device and
+  collects credentials. `GET /api/discover` (admin) runs a bounded scan and
+  returns the candidates plus non-fatal warnings. mDNS responders can answer
+  across several query rounds, so the default scan is 5s; multicast does not
+  cross VLANs/VPNs and needs host networking in Docker.
 - `go/internal/camera` — `Camera` model + INI loader. Credential fields
   (`thingino_url`/`thingino_api_key`/`backchannel`/`source`) are tagged
   `json:"-"`, so marshaling a `Camera` is the public view (no credential

@@ -24,6 +24,7 @@ import (
 	"eneverre/internal/backchannel"
 	"eneverre/internal/camera"
 	"eneverre/internal/config"
+	"eneverre/internal/discovery"
 	"eneverre/internal/events"
 	"eneverre/internal/media"
 	"eneverre/internal/mediaauth"
@@ -183,6 +184,10 @@ type App struct {
 	// costs ~1s on the camera, so it is never fetched on a request path.
 	heartbeatsMu sync.RWMutex
 	heartbeats   map[string]heartbeatInfo
+
+	// discoverFn runs the local-network camera scan for GET /api/discover.
+	// Nil means discovery.Discover; tests inject a deterministic result.
+	discoverFn func(context.Context) discovery.Result
 
 	// metrics exposes Prometheus and JSON instrumentation for the entire service.
 	// Nil when not configured (tests).
@@ -690,6 +695,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/schedule/{id}", a.handleDeleteSchedule)
 	mux.HandleFunc("POST /api/cameras/probe", a.handleProbeCamera)
 	mux.HandleFunc("POST /api/cameras/probe-thingino", a.handleProbeThingino)
+	mux.HandleFunc("GET /api/discover", a.handleDiscover)
 	mux.HandleFunc("GET /api/camera/{cam_id}/config", a.handleGetCameraConfig)
 	mux.HandleFunc("PUT /api/camera/{cam_id}", a.handleUpdateCamera)
 	mux.HandleFunc("DELETE /api/camera/{cam_id}", a.handleDeleteCamera)
