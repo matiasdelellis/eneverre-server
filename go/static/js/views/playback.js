@@ -6,6 +6,7 @@ import { ensureTileBuffering, removeTileBuffering as hideTileBuffering } from ".
 import { toast } from "../ui/toast.js";
 import { Timeline } from "../../timeline.js";
 import { t, getLang } from "../i18n.js";
+import { tileMuted, stopTileLive } from "./wall.js";
 
 export const PB_DEFAULT_INTERVAL = 6 * 60 * 60 * 1000; // timeline window: 6 hours
 const PB_START_OFFSET_MS = 5 * 60 * 1000;    // cursor lands 5 min in the past
@@ -67,6 +68,9 @@ function readTimelineColors() {
     colorDigits: css("--muted") || "#8b98a5",
     colorRectBackground: css("--accent") || "#3b82f6",
     colorRectNoData: "#2c3846",
+    // Recorded audio without video (the camera's video was down): same lane,
+    // amber like the "audio only" status dot.
+    colorRectAudioOnly: css("--warn") || "#f59e0b",
     colorRectMajor1: css("--danger") || "#ef4444",
     colorRectMajor2: css("--accent") || "#3b82f6",
     colorTimeBackground: css("--accent") || "#3b82f6",
@@ -144,14 +148,53 @@ async function fetchRecordingsRange(camId, startMs, endMs) {
     if (failure) throw failure;
     if (!r.ok) return [];
     const segs = await r.json();
-    return segs.map((s) => ({
-      timestampMsec: new Date(s.start).getTime(),
-      durationMsec: Math.round(s.duration * 1000),
-      object: s,
-    }));
+    return segs.flatMap(segmentRecords);
   } catch {
     return [];
   }
+}
+
+// A segment's span with no video is only worth its own color past this: the
+// server fills (and flags) spans longer than its 5s stall cut, and shorter
+// slivers would just be noise on the timeline.
+const AUDIO_ONLY_MIN_MSEC = 5000;
+
+// segmentRecords turns one recordings/list entry into timeline records. A
+// segment whose video covers only part of it (the camera kept sending audio
+// while its video was down) becomes up to three contiguous records — leading
+// audio-only, video, trailing audio-only — the audio-only ones painted with
+// colorRectAudioOnly. video_duration absent means unknown (an older server, or
+// a row not measured yet), never "no video": the segment is drawn as before.
+function segmentRecords(s) {
+  const start = new Date(s.start).getTime();
+  const dur = Math.round(s.duration * 1000);
+  const whole = { timestampMsec: start, durationMsec: dur, object: s };
+  if (typeof s.video_duration !== "number") return [whole];
+
+  const vStart = Math.min(Math.max(Math.round((s.video_start || 0) * 1000), 0), dur);
+  const vEnd = Math.min(vStart + Math.round(s.video_duration * 1000), dur);
+  const out = [];
+  const audio = (from, to) => {
+    if (to - from <= 0) return;
+    out.push({ timestampMsec: start + from, durationMsec: to - from, object: s, color: "colorRectAudioOnly" });
+  };
+  if (s.video_duration === 0) {
+    audio(0, dur);
+    return out;
+  }
+  const lead = vStart >= AUDIO_ONLY_MIN_MSEC ? vStart : 0;
+  const tail = dur - vEnd >= AUDIO_ONLY_MIN_MSEC ? vEnd : dur;
+  if (lead === 0 && tail === dur) return [whole];
+  audio(0, lead);
+  out.push({ timestampMsec: start + lead, durationMsec: tail - lead, object: s });
+  audio(tail, dur);
+  return out;
+}
+
+// segmentStartMsec is the start of the recorded segment a timeline record
+// belongs to (its own start when the segment wasn't split).
+function segmentStartMsec(r) {
+  return r.object?.start ? new Date(r.object.start).getTime() : r.timestampMsec;
 }
 
 function fetchRecordings(camId, rangeMs = 24 * 3600 * 1000) {
@@ -233,17 +276,19 @@ async function refreshTimelineEdge() {
   const now = Date.now();
   try {
     await Promise.all(pbCams.map(async (cam, i) => {
-      // Recordings (ascending): anchor at the last loaded segment's start.
+      // Recordings (ascending): anchor at the last loaded segment's start
+      // (not its last record's: a segment can be split into several, see
+      // segmentRecords).
       const recs = tl.getBackgroundRecords(i) || [];
       const recFrom = recs.length
-        ? recs[recs.length - 1].timestampMsec
+        ? segmentStartMsec(recs[recs.length - 1])
         : now - PB_DEFAULT_INTERVAL;
       const freshRecs = await fetchRecordingsRange(cam.id, recFrom, now);
       if (gen !== pbBuildGen) return;
       // Re-read the live array after the await: loadOlderRecordings may have
       // prepended older segments while the fetch was in flight, and we must
       // keep those. We only replace the tail (>= recFrom).
-      const recHead = (tl.getBackgroundRecords(i) || []).filter((r) => r.timestampMsec < recFrom);
+      const recHead = (tl.getBackgroundRecords(i) || []).filter((r) => segmentStartMsec(r) < recFrom);
       tl.setBackgroundRecords(i, recHead.concat(freshRecs));
 
       // Events (descending): anchor at the newest loaded event's start.
@@ -330,6 +375,7 @@ export async function loadPlaybackBlob(camId, start, duration, opts = {}) {
 }
 
 export function setTilePlaybackLoading(tile) {
+  stopTileLive(tile.dataset.id);
   hideTileBuffering(tile);
   let video = tile.querySelector("video");
   if (video) {
@@ -338,7 +384,7 @@ export function setTilePlaybackLoading(tile) {
   } else {
     const firstEl = tile.firstElementChild;
     video = document.createElement("video");
-    video.autoplay = true; video.playsInline = true; video.muted = true;
+    video.autoplay = true; video.playsInline = true; video.muted = tileMuted(tile);
     tile.insertBefore(video, firstEl);
     if (firstEl) firstEl.remove();
   }
@@ -1109,7 +1155,7 @@ function restartTileVod(tile, cam, startMsec) {
   let video = tile.querySelector("video");
   if (!video) {
     video = document.createElement("video");
-    video.autoplay = true; video.playsInline = true; video.muted = true;
+    video.autoplay = true; video.playsInline = true; video.muted = tileMuted(tile);
     video.poster = tile.dataset.poster || "/img/camera-banner.png";
     tile.appendChild(video);
   }
@@ -1235,9 +1281,10 @@ export async function startVodPlayback(cams, startMsec) {
   for (const cam of cams) {
     const tile = tileOf(cam.id);
     if (!tile) continue;
+    stopTileLive(cam.id); // a tile the timeline had put live
 
     const video = document.createElement("video");
-    video.autoplay = true; video.playsInline = true; video.muted = true;
+    video.autoplay = true; video.playsInline = true; video.muted = tileMuted(tile);
     video.playbackRate = pbSpeed;
     video.poster = tile.dataset.poster || "/img/camera-banner.png";
     const ph = tile._loadingPlaceholder;

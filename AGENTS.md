@@ -777,11 +777,20 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   `setPlayButtonState`, from `vodPaused` (never from a tile's
   `video.paused` — a tile paused inside a gap would misreport the state).
   Auth: every playlist/init/segment request needs the Bearer
-  token (use hls.js `xhrSetup`).
+  token (use hls.js `xhrSetup`). Audio: the tile's mute button works in
+  playback too — the choice lives on the tile (`data-audio`, read by
+  `tileMuted`), not on its `<video>`, which playback replaces on every
+  seek/gap/retry. Taking a tile into playback closes its live connection
+  (`stopTileLive`): the timeline puts tiles live while its cursor sits at
+  "now", and that connection used to keep running under the recording.
 - The playback timeline (`timeline.js`) draws recordings as the background
   bar and motion events from `GET /api/camera/{id}/events` as red Major1
   markers (`fetchEvents` in `js/views/playback.js`). Clicking a marker seeks
-  playback to the event's start. Both are fetched per camera for the last
+  playback to the event's start. A segment whose video covers only part of
+  it (`video_start`/`video_duration` from `recordings/list`) is split into
+  records by `segmentRecords`, the audio-only spans (over 5s) painted amber
+  (`colorRectAudioOnly`, a theme-aware option name the timeline resolves at
+  draw time); absent fields mean unknown and draw the segment as before. Both are fetched per camera for the last
   24h when the timeline is built.
 - **Auto-update prompt** (`js/views/upgrade-prompt.js`): on boot, the page
   sniffs `navigator.userAgent` for an Android device (TV vs phone/tablet).

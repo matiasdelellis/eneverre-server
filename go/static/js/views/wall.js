@@ -28,12 +28,31 @@ function setMuteButton(btn, muted) {
 function muteAllTiles(keep) {
   for (const t of $$("#wall .wall-tile")) {
     if (t === keep) continue;
+    delete t.dataset.audio;
     const video = t.querySelector("video");
     if (video && !video.muted) {
       video.muted = true;
       setMuteButton(t.querySelector('button[data-act="mute"]'), true);
     }
   }
+}
+
+// The tile's audio choice lives on the tile (data-audio="1"), not on its
+// <video>: switching to playback, seeking, a gap or a retry replace the
+// element, and every new one reads tileMuted() so the camera the user is
+// listening to keeps its sound.
+export function tileMuted(tile) {
+  return tile.dataset.audio !== "1";
+}
+
+// restoreTileAudio re-applies the remembered audio camera to a freshly
+// rendered tile (the wall is rebuilt on every filter/mode change).
+function restoreTileAudio(tile, cam) {
+  if (cam.id !== audioCamId) return;
+  tile.dataset.audio = "1";
+  const v = tile.querySelector("video");
+  if (v) v.muted = false;
+  setMuteButton(tile.querySelector('button[data-act="mute"]'), false);
 }
 
 // mm:ss for the live clip counter.
@@ -220,18 +239,22 @@ function renderWallTile(cam) {
     if (btn) {
       e.stopPropagation();
       if (btn.dataset.act === "mute") {
-        const unmuting = v.muted;
+        const unmuting = tileMuted(tile);
         // Only one camera plays audio at a time: mute every other tile
         // before unmuting this one.
         if (unmuting) muteAllTiles(tile);
-        v.muted = !unmuting;
+        if (unmuting) tile.dataset.audio = "1"; else delete tile.dataset.audio;
+        // The tile's current <video>, not the one it was built with: playback
+        // replaces it.
+        const cur = tile.querySelector("video");
+        if (cur) cur.muted = !unmuting;
         audioCamId = unmuting ? cam.id : null;
-        setMuteButton(btn, v.muted);
+        setMuteButton(btn, !unmuting);
       } else if (btn.dataset.act === "fs") {
         if (document.fullscreenElement === tile) document.exitFullscreen();
         else tile.requestFullscreen?.();
       } else if (btn.dataset.act === "snap") {
-        snapshotTile(tile, v, cam);
+        snapshotTile(tile, tile.querySelector("video") || v, cam);
       } else if (btn.dataset.act === "clip") {
         if (tile._clipStart) {
           // Second click: mark the end using the same clock as the start
@@ -363,7 +386,7 @@ export function setTileMode(tile, cam, mode, _opts = {}) {
   } else {
     const firstEl = tile.firstElementChild;
     const fresh = document.createElement("video");
-    fresh.autoplay = true; fresh.playsInline = true; fresh.muted = true;
+    fresh.autoplay = true; fresh.playsInline = true; fresh.muted = tileMuted(tile);
     fresh.poster = tile.dataset.poster || "/img/camera-banner.png";
     tile.insertBefore(fresh, firstEl);
     if (firstEl) firstEl.remove();
@@ -416,6 +439,18 @@ function resetClipButton(tile, btn) {
 
 function revokeTilePoster(tile) {
   if (tile._posterBlob) { URL.revokeObjectURL(tile._posterBlob); tile._posterBlob = null; }
+}
+
+// stopTileLive closes a camera's live connection, if any. Playback calls it
+// when it takes a tile over: the timeline puts the tiles live while its cursor
+// sits at "now", and picking a time from there used to leave that connection
+// running underneath the recording (reconnecting, and re-showing its
+// "Loading…" overlay every ~1.5s on a camera that is down).
+export function stopTileLive(camId) {
+  const h = wallInstances.get(camId);
+  if (!h) return;
+  try { h.destroy(); } catch {}
+  wallInstances.delete(camId);
 }
 
 export function destroyWall() {
@@ -488,6 +523,7 @@ async function applyPlayback(filtered) {
   const camsWithData = [];
   for (const cam of filtered) {
     const tile = renderWallTile(cam);
+    restoreTileAudio(tile, cam);
     wall.appendChild(tile);
     // Only cameras that actually expose a snapshot (Thingino key or snapshot_url)
     // have a working /thumbnail endpoint; others get their poster from the live
@@ -597,13 +633,7 @@ export async function loadWall(mode = "live") {
       const tile = renderWallTile(cam);
       setTileMode(tile, cam, "live");
       // Keep audio on the camera that was playing before this re-render.
-      if (cam.id === audioCamId) {
-        const v = tile.querySelector("video");
-        if (v) {
-          v.muted = false;
-          setMuteButton(tile.querySelector('button[data-act="mute"]'), false);
-        }
-      }
+      restoreTileAudio(tile, cam);
       wall.appendChild(tile);
       if (cam.capabilities?.thumbnail) tryLoadThumbnail(tile, cam.id);
     }

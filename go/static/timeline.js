@@ -200,6 +200,14 @@ export class Timeline {
     }, 500);
   }
 
+  // rectColor resolves a record's color: undefined → the lane default; the
+  // name of a color option (e.g. "colorRectAudioOnly") → that option, so a
+  // theme change (which reassigns the options) repaints it; else a literal.
+  rectColor(rect, fallback) {
+    if (rect.color === undefined) return fallback;
+    return this.options[rect.color] ?? rect.color;
+  }
+
   // getNextRecord/getPrevRecord walk a record lane independent of its sort
   // order (recordings come from the server ascending, events descending), so
   // a direction swap upstream can't break the j/l navigation again: next is
@@ -453,11 +461,11 @@ export class Timeline {
         this.rectNoData[i].bottom,
       );
       for (const rect of this.rectsBackground[i]) {
-        context.fillStyle = rect.color === undefined ? this.options.colorRectBackground : rect.color;
+        context.fillStyle = this.rectColor(rect, this.options.colorRectBackground);
         context.fillRect(rect.left, rect.top, rect.right - rect.left, rect.bottom);
       }
       for (const rect of this.rectsMajor1[i]) {
-        context.fillStyle = rect.color === undefined ? this.options.colorRectMajor1 : rect.color;
+        context.fillStyle = this.rectColor(rect, this.options.colorRectMajor1);
         context.fillRect(rect.left, rect.top, rect.right - rect.left, rect.bottom);
       }
       if (this.rectMajor1Selected != null) {
@@ -469,7 +477,7 @@ export class Timeline {
         );
       }
       for (const rect of this.rectsMajor2[i]) {
-        context.fillStyle = rect.color === undefined ? this.options.colorRectMajor2 : rect.color;
+        context.fillStyle = this.rectColor(rect, this.options.colorRectMajor2);
         context.fillRect(rect.left, rect.top, rect.right - rect.left, rect.bottom);
       }
       if (this.rectMajor2Selected != null) {
