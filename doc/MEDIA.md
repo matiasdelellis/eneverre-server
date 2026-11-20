@@ -296,6 +296,8 @@ retain           = 7d          ; default 7d; 0 = keep forever
 rtsp_address     = :8554       ; RTSP relay listen address
 ;rtsp_host       = nvr.example.com  ; pin the public host in the `rtsp` URL (else the request host)
 transport        = auto        ; source transport: auto (default) | tcp | udp
+;udp_read_buffer_size  = 0     ; RTSP UDP input socket buffer (0 = OS default)
+;udp_write_buffer_size = 0     ; RTSP UDP relay output socket buffer (0 = OS default)
 ```
 
 The built-in `record_path` keeps the historical form without `%z` for existing

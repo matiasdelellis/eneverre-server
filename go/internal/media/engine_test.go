@@ -292,3 +292,22 @@ func TestStartHonorsInitialPaused(t *testing.T) {
 		t.Fatal("camera started unpaused despite a persisted privacy state")
 	}
 }
+
+func TestOptionsUDPBufferSizes(t *testing.T) {
+	o := OptionsFromSection(config.Section{
+		"udp_read_buffer_size":  "8M",
+		"udp_write_buffer_size": "512K",
+	}, "")
+	if o.UDPReadBufferSize != 8<<20 || o.UDPWriteBufferSize != 512<<10 {
+		t.Fatalf("UDP buffers = %d/%d, want 8MiB/512KiB", o.UDPReadBufferSize, o.UDPWriteBufferSize)
+	}
+	if got := OptionsFromSection(config.Section{}, "").UDPReadBufferSize; got != 0 {
+		t.Errorf("absent udp_read_buffer_size = %d, want 0 (OS default)", got)
+	}
+	if got := OptionsFromSection(config.Section{"udp_read_buffer_size": "0"}, "").UDPReadBufferSize; got != 0 {
+		t.Errorf("explicit 0 = %d, want 0 (OS default)", got)
+	}
+	if got := OptionsFromSection(config.Section{"udp_read_buffer_size": "bogus"}, "").UDPReadBufferSize; got != 0 {
+		t.Errorf("invalid value = %d, want 0", got)
+	}
+}

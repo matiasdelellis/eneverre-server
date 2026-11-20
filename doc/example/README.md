@@ -243,6 +243,8 @@ are ANDed, so a camera can opt out but never opt back in.
 ;rtsp_address     = :8554      ; RTSP relay listen address
 ;rtsp_host        =            ; public host in the relay URL; empty = from request
 ;transport        = auto       ; auto | tcp | udp
+;udp_read_buffer_size  = 0     ; OS socket buffer for RTSP UDP input (0 = OS default)
+;udp_write_buffer_size = 0     ; OS socket buffer for RTSP UDP relay output (0 = default)
 ;gap_message      = NO RECORDING  ; caption burned into gap-fill black frames
 ;no_video_message = NO VIDEO      ; caption over audio recorded without video
 ;dts_from_pts     = true          ; video DTS = PTS until the stream shows B-frames
@@ -315,6 +317,12 @@ overridable per camera:
    host from the request, which works out of the box on a LAN; set it to pin a
    public host when the API and relay hostnames differ. The web UI uses
    `live_mse` regardless.
+ * **udp_read_buffer_size / udp_write_buffer_size:** OS socket buffer sizes for
+   RTSP UDP traffic, as bytes or with a `K`/`M`/`G` suffix; `0` (default)
+   keeps the OS setting. Raise the read size for a high-bitrate camera on
+   `transport = udp`/`auto` so a burst between reads does not overflow the
+   kernel queue; raise the write size when many relay readers share a
+   high-bitrate stream. Both apply to the recorder and the RTSP relay.
  * **transport:** RTSP source transport: `auto` (default — UDP with TCP
    fallback), `tcp` (reliable, cleanest on lossy or distant links), or `udp`.
    Overridable per camera.

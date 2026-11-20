@@ -110,6 +110,11 @@ type Recorder struct {
 	PartDuration    time.Duration
 	MaxPartSize     uint64
 	Transport       string // "auto" (default: UDP with TCP fallback) | "tcp" | "udp"
+	// OS socket buffer sizes for RTSP UDP traffic, in bytes; 0 keeps the OS
+	// default. A high-bitrate camera needs a larger receive buffer so a burst
+	// between reads does not overflow the kernel queue and drop packets.
+	UDPReadBufferSize  int
+	UDPWriteBufferSize int
 	// DTSFromPTS takes a video frame's decode time from its presentation time
 	// while the stream shows no reordering (no B-frames), instead of from the
 	// codec's DTS extractor. The extractor mistakes a lost frame for
@@ -258,7 +263,12 @@ func (r *Recorder) Start() error {
 		return err
 	}
 
-	c := &gortsplib.Client{Scheme: u.Scheme, Host: u.Host}
+	c := &gortsplib.Client{
+		Scheme:             u.Scheme,
+		Host:               u.Host,
+		UDPReadBufferSize:  r.UDPReadBufferSize,
+		UDPWriteBufferSize: r.UDPWriteBufferSize,
+	}
 	// Route gortsplib's transport diagnostics through our Logf (which the
 	// engine prefixes with media/recorder[<id>]:) so each line carries the
 	// camera id. gortsplib's defaults log to the standard log package,

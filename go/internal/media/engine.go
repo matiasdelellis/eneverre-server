@@ -79,6 +79,12 @@ type Options struct {
 	MinFreeBytes    uint64        // purge oldest recordings when free space drops below this; 0 disables (default 1 GiB)
 	RTSPAddress     string        // relay listen address (default ":8554")
 	Transport       string        // RTSP source transport: auto|tcp|udp (default auto)
+	// OS socket buffer sizes for RTSP UDP traffic, in bytes; 0 keeps the OS
+	// default. High-bitrate cameras over UDP need a larger receive buffer to
+	// avoid packet loss between the recorder's reads (MediaMTX's
+	// rtspUDPReadBufferSize); the relay uses the write side to fan RTP out.
+	UDPReadBufferSize  int
+	UDPWriteBufferSize int
 	// RelayAuthorize validates a relay path (<camera-id>/<exp>.<sig>) and
 	// returns the camera id used to find the stream. Nil leaves the relay open
 	// (tests/integrated trusted setups).
@@ -140,6 +146,8 @@ func OptionsFromSection(sec config.Section, dataDir string) Options {
 	o.MinFreeBytes = sizeOr("min_free_bytes", sec.Get("min_free_bytes", ""), 1<<30)
 	o.RTSPAddress = sec.Get("rtsp_address", ":8554")
 	o.Transport = sec.Get("transport", "auto")
+	o.UDPReadBufferSize = intSizeOr("udp_read_buffer_size", sec.Get("udp_read_buffer_size", ""), 0)
+	o.UDPWriteBufferSize = intSizeOr("udp_write_buffer_size", sec.Get("udp_write_buffer_size", ""), 0)
 	return o
 }
 
@@ -209,6 +217,22 @@ func sizeOr(key, s string, def uint64) uint64 {
 		return def
 	}
 	return uint64(n)
+}
+
+// intSizeOr parses a byte size into an int for gortsplib's socket-buffer
+// fields, where 0 means "keep the OS default". Unlike sizeOr, an explicit 0 is
+// valid (it is the documented way to disable the override).
+func intSizeOr(key, s string, def int) int {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return def
+	}
+	n, err := config.ParseSize(s)
+	if err != nil || n < 0 || n > int64(^uint(0)>>1) {
+		slog.Warn("media: invalid size, using default", "key", key, "value", s, "default", def)
+		return def
+	}
+	return int(n)
 }
 
 // Engine supervises recording, live relay/broadcast and playback for all cameras.
@@ -346,10 +370,12 @@ func New(opts Options) (*Engine, error) {
 	var relay *liverelay.Relay
 	if opts.RelayEnabled {
 		relay = &liverelay.Relay{
-			Address:       opts.RTSPAddress,
-			Authorize:     opts.RelayAuthorize,
-			OnAuthFailure: opts.RelayAuthFailure,
-			Logf:          func(f string, a ...any) { slog.Debug("media/relay: " + fmt.Sprintf(f, a...)) },
+			Address:            opts.RTSPAddress,
+			UDPReadBufferSize:  opts.UDPReadBufferSize,
+			UDPWriteBufferSize: opts.UDPWriteBufferSize,
+			Authorize:          opts.RelayAuthorize,
+			OnAuthFailure:      opts.RelayAuthFailure,
+			Logf:               func(f string, a ...any) { slog.Debug("media/relay: " + fmt.Sprintf(f, a...)) },
 		}
 		if err := relay.Initialize(); err != nil {
 			if idx != nil {
@@ -880,17 +906,19 @@ func (e *Engine) startCamera(cam camera.Camera, mseOn, relayOn, record bool) {
 	slog.Info("media/recorder starting", "camera", id, "transport", transport, "per_camera", cam.Transport != "", "mse", mseOn, "relay", relayOn, "record", record)
 
 	rec := &recorder.Recorder{
-		URL:             cam.Source,
-		Transport:       transport,
-		DTSFromPTS:      e.opts.DTSFromPTS,
-		PathName:        id,
-		PathFormat:      e.opts.RecordPath,
-		SegmentDuration: e.opts.SegmentDuration,
-		Record:          record,
-		PartDuration:    e.opts.PartDuration,
-		MaxPartSize:     e.opts.MaxPartSize,
-		Logf:            func(f string, a ...any) { slog.Debug("media/recorder[" + id + "]: " + fmt.Sprintf(f, a...)) },
-		Warnf:           func(f string, a ...any) { slog.Warn("media/recorder[" + id + "]: " + fmt.Sprintf(f, a...)) },
+		URL:                cam.Source,
+		Transport:          transport,
+		UDPReadBufferSize:  e.opts.UDPReadBufferSize,
+		UDPWriteBufferSize: e.opts.UDPWriteBufferSize,
+		DTSFromPTS:         e.opts.DTSFromPTS,
+		PathName:           id,
+		PathFormat:         e.opts.RecordPath,
+		SegmentDuration:    e.opts.SegmentDuration,
+		Record:             record,
+		PartDuration:       e.opts.PartDuration,
+		MaxPartSize:        e.opts.MaxPartSize,
+		Logf:               func(f string, a ...any) { slog.Debug("media/recorder[" + id + "]: " + fmt.Sprintf(f, a...)) },
+		Warnf:              func(f string, a ...any) { slog.Warn("media/recorder[" + id + "]: " + fmt.Sprintf(f, a...)) },
 		OnSegment: func(s recorder.SegmentInfo) {
 			// Hand off to the async indexer so the WAL fsync never runs under the
 			// recorder mutex (this fires from segment.close() while r.mu is held).

@@ -26,6 +26,11 @@ import (
 // one path per source.
 type Relay struct {
 	Address string // e.g. ":8554"
+	// OS socket buffer sizes for RTSP UDP readers/writers, in bytes; 0 keeps
+	// the OS default. The write side matters when many readers share a
+	// high-bitrate stream.
+	UDPReadBufferSize  int
+	UDPWriteBufferSize int
 	// Authorize, when set, validates the request path and returns the stream
 	// path (camera id). The expected public form is <id>/<exp>.<sig>. A nil
 	// callback leaves the relay open (tests/integrated trusted setups).
@@ -48,8 +53,10 @@ func (r *Relay) Initialize() error {
 	}
 	r.streams = map[string]*gortsplib.ServerStream{}
 	r.srv = &gortsplib.Server{
-		Handler:     r,
-		RTSPAddress: r.Address,
+		Handler:            r,
+		RTSPAddress:        r.Address,
+		UDPReadBufferSize:  r.UDPReadBufferSize,
+		UDPWriteBufferSize: r.UDPWriteBufferSize,
 	}
 	if err := r.srv.Start(); err != nil {
 		return err
