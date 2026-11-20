@@ -91,16 +91,18 @@ func scanEvent(row interface{ Scan(...any) error }) (Event, error) {
 	return e, err
 }
 
-// RecordMotion records a motion event, extending any overlapping row to the
-// union of the two ranges. If duration is non-nil and >= 0 the range is
-// [ts, ts+duration]; otherwise [ts-pre, ts+post].
+// RecordMotion records a motion event, extending every overlapping row to the
+// union of the ranges. If duration is non-nil and >= 0 the range is
+// [ts, ts+duration]; otherwise [ts-pre, ts+post]. Overlap is transitive: a new
+// range that bridges two existing rows folds both into one, so a camera's rows
+// never stay partially overlapping.
 func RecordMotion(db *sql.DB, cameraID string, ts int64, pre, post int, duration *int64, eventType, source string) (Event, error) {
-	// The SELECT-merge-UPDATE below is not atomic: two concurrent webhooks for
-	// the same camera could both see "no overlap" and insert duplicate rows, or
-	// overwrite each other's merge with a shorter range. This process is the
-	// database's only writer, so an in-process mutex is enough to serialize it
-	// (and far simpler than SQLite immediate-transaction plumbing). Events are
-	// low-rate; the contention cost is negligible.
+	// The SELECT-merge-UPDATE is not atomic across connections: two concurrent
+	// webhooks for the same camera could both see "no overlap" and insert
+	// duplicate rows, or overwrite each other's merge with a shorter range.
+	// This process is the database's only writer, so an in-process mutex is
+	// enough to serialize it (and far simpler than SQLite immediate-transaction
+	// plumbing). Events are low-rate; the contention cost is negligible.
 	recordMu.Lock()
 	defer recordMu.Unlock()
 
@@ -118,27 +120,64 @@ func RecordMotion(db *sql.DB, cameraID string, ts int64, pre, post int, duration
 		newEnd = newStart
 	}
 
-	var id, exStart, exEnd int64
-	err := db.QueryRow(
-		"SELECT id, start_ts, end_ts FROM events "+
-			"WHERE camera_id = ? AND end_ts >= ? AND start_ts <= ? "+
-			"ORDER BY start_ts DESC LIMIT 1",
-		cameraID, newStart, newEnd,
-	).Scan(&id, &exStart, &exEnd)
+	tx, err := db.Begin()
+	if err != nil {
+		return Event{}, err
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after a successful Commit
 
-	switch err {
-	case nil:
-		mergedStart := min(exStart, newStart)
-		mergedEnd := max(exEnd, newEnd)
-		if _, err := db.Exec(
-			"UPDATE events SET start_ts = ?, end_ts = ? WHERE id = ?",
-			mergedStart, mergedEnd, id,
-		); err != nil {
+	// Gather the transitive closure of rows that overlap the new range. The
+	// range grows as rows are folded in, which can in turn reach rows that did
+	// not overlap the new range itself (A [0,16], B [15,25], new [20,30]): keep
+	// querying until a pass adds nothing.
+	type eventRow struct {
+		id, start, end int64
+	}
+	var overlapping []eventRow
+	seen := make(map[int64]bool)
+	lo, hi := newStart, newEnd
+	for {
+		rows, err := tx.Query(
+			"SELECT id, start_ts, end_ts FROM events "+
+				"WHERE camera_id = ? AND end_ts >= ? AND start_ts <= ? "+
+				"ORDER BY start_ts, id",
+			cameraID, lo, hi,
+		)
+		if err != nil {
 			return Event{}, err
 		}
-		return getByID(db, id)
-	case sql.ErrNoRows:
-		res, err := db.Exec(
+		added := false
+		for rows.Next() {
+			var r eventRow
+			if err := rows.Scan(&r.id, &r.start, &r.end); err != nil {
+				rows.Close()
+				return Event{}, err
+			}
+			if seen[r.id] {
+				continue
+			}
+			seen[r.id] = true
+			overlapping = append(overlapping, r)
+			added = true
+			if r.start < lo {
+				lo = r.start
+			}
+			if r.end > hi {
+				hi = r.end
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return Event{}, err
+		}
+		if !added {
+			break
+		}
+	}
+
+	if len(overlapping) == 0 {
+		res, err := tx.Exec(
 			"INSERT INTO events (camera_id, start_ts, end_ts, type, source, created_at) "+
 				"VALUES (?, ?, ?, ?, ?, ?)",
 			cameraID, newStart, newEnd, eventType, source, now,
@@ -146,17 +185,56 @@ func RecordMotion(db *sql.DB, cameraID string, ts int64, pre, post int, duration
 		if err != nil {
 			return Event{}, err
 		}
-		lastID, _ := res.LastInsertId()
-		return getByID(db, lastID)
-	default:
+		lastID, err := res.LastInsertId()
+		if err != nil {
+			return Event{}, err
+		}
+		ev, err := scanEvent(tx.QueryRow(
+			"SELECT "+eventCols+" FROM events WHERE id = ?", lastID,
+		))
+		if err != nil {
+			return Event{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return Event{}, err
+		}
+		return ev, nil
+	}
+
+	// Keep the row the old implementation extended (the one that starts last)
+	// and fold the rest into it: one UPDATE plus one DELETE per absorbed row,
+	// all in the same transaction. Type/source stay those of the survivor, as
+	// before.
+	survivor := overlapping[0]
+	for _, r := range overlapping[1:] {
+		if r.start > survivor.start || (r.start == survivor.start && r.id > survivor.id) {
+			survivor = r
+		}
+	}
+	if _, err := tx.Exec(
+		"UPDATE events SET start_ts = ?, end_ts = ? WHERE id = ?",
+		lo, hi, survivor.id,
+	); err != nil {
 		return Event{}, err
 	}
-}
-
-func getByID(db *sql.DB, id int64) (Event, error) {
-	return scanEvent(db.QueryRow(
-		"SELECT "+eventCols+" FROM events WHERE id = ?", id,
+	for _, r := range overlapping {
+		if r.id == survivor.id {
+			continue
+		}
+		if _, err := tx.Exec("DELETE FROM events WHERE id = ?", r.id); err != nil {
+			return Event{}, err
+		}
+	}
+	ev, err := scanEvent(tx.QueryRow(
+		"SELECT "+eventCols+" FROM events WHERE id = ?", survivor.id,
 	))
+	if err != nil {
+		return Event{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Event{}, err
+	}
+	return ev, nil
 }
 
 // List returns events for a camera (newest first) plus the total matching
