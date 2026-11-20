@@ -78,6 +78,18 @@ func TestTalkCloseReasonStripsCredentials(t *testing.T) {
 	if !strings.Contains(got, "rtsp://10.0.0.5:554/ch0") {
 		t.Errorf("close reason lost the useful part: %q", got)
 	}
+
+	// A camera URL may carry its API token in the query (Thingino); the
+	// close reason is shown to any user with talk capability.
+	got = talkCloseReason(errors.New(`dial rtsp://admin:hunter2@10.0.0.5:554/ch0?token=s3cret#frag: refused`))
+	for _, secret := range []string{"hunter2", "admin", "s3cret", "frag"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("close reason leaks %q: %q", secret, got)
+		}
+	}
+	if !strings.Contains(got, "?<redacted>") {
+		t.Errorf("close reason lost the query marker: %q", got)
+	}
 	long := talkCloseReason(errors.New(strings.Repeat("x", 500)))
 	if len(long) > 123 {
 		t.Errorf("close reason is %d bytes, over the 123-byte frame limit", len(long))

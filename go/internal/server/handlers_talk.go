@@ -38,6 +38,14 @@ const talkDialTimeout = 15 * time.Second
 // urlUserinfo matches the user:pass@ part of a URL inside an error message.
 var urlUserinfo = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/@\s]*@`)
 
+// urlQuery and urlFragment match the query/fragment of a URL inside an error
+// message. Camera URLs may carry a token there (Thingino's ?token=), and the
+// close reason is delivered to any user with talk capability.
+var (
+	urlQuery    = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://[^\s?#]+)\?[^\s#]*`)
+	urlFragment = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://[^\s#]+)#[^\s]*`)
+)
+
 // talkCloseReason is the WebSocket close reason for a failed backchannel
 // dial: the RTSP error helps diagnose (no AAC track, 401, …), but any camera
 // credentials an error echoes from the URL are stripped — any logged-in user
@@ -45,6 +53,8 @@ var urlUserinfo = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/@\s]*@`)
 // can carry.
 func talkCloseReason(err error) string {
 	msg := "RTSP error: " + urlUserinfo.ReplaceAllString(err.Error(), "$1")
+	msg = urlQuery.ReplaceAllString(msg, "$1?<redacted>")
+	msg = urlFragment.ReplaceAllString(msg, "$1#<redacted>")
 	if len(msg) > 123 {
 		msg = strings.ToValidUTF8(msg[:123], "")
 	}
@@ -291,6 +301,10 @@ func (a *App) handleTalk(w http.ResponseWriter, r *http.Request) {
 			case <-t.C:
 				conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 				if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+					// The client is gone or not reading. Close the socket so
+					// the read loop below returns and the per-camera talk slot
+					// is released now, instead of after the 60s read deadline.
+					conn.Close()
 					return
 				}
 			case <-sess.Done():
