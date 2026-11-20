@@ -10,6 +10,8 @@ import (
 	"github.com/bluenviron/gortsplib/v5/pkg/format"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h265"
+
+	"eneverre/internal/rtspfmt"
 )
 
 // ProbeResult reports what a DESCRIBE against an RTSP source revealed. Width and
@@ -84,7 +86,7 @@ func ProbeSource(url, transport string, timeout time.Duration) (ProbeResult, err
 		var res ProbeResult
 		for _, m := range desc.Medias {
 			for _, f := range m.Formats {
-				res.Codecs = append(res.Codecs, f.Codec())
+				res.Codecs = append(res.Codecs, rtspfmt.Name(f))
 				if w, h, ok := videoSize(f); ok && res.Width == 0 {
 					res.Width, res.Height = w, h
 				}

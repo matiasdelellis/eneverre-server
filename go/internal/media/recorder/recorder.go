@@ -38,6 +38,7 @@ import (
 	"github.com/pion/rtp"
 
 	"eneverre/internal/media/recstore"
+	"eneverre/internal/rtspfmt"
 )
 
 // maxBasetime bounds how far apart tracks may start a segment (avoids large basetimes).
@@ -313,7 +314,7 @@ func (r *Recorder) Start() error {
 	var offered []string
 	for _, m := range desc.Medias {
 		for _, f := range m.Formats {
-			offered = append(offered, f.Codec())
+			offered = append(offered, rtspfmt.Name(f))
 		}
 	}
 	r.Logf("stream codecs: %s", strings.Join(offered, ", "))
@@ -884,10 +885,24 @@ func (r *Recorder) videoDecodeTime(t *recTrack, au [][]byte, pts int64, randomAc
 	return dts, true
 }
 
+// h264RandomAccess reports whether an access unit is a random access point.
+// It guards h264.IsRandomAccess against empty NALUs (the depacketizer can
+// leave one when a packet carried no payload), which would index an empty
+// slice; an AU with an empty NALU is treated as non-random-access, the safe
+// side (it waits for the next keyframe rather than starting a segment on a
+// frame it cannot validate).
+func h264RandomAccess(au [][]byte) bool {
+	for _, nalu := range au {
+		if len(nalu) == 0 {
+			return false
+		}
+	}
+	return h264.IsRandomAccess(au)
+}
+
 // processH264 turns an access unit into a sample and feeds it to the video track.
 // Caller must hold r.mu.
 func (r *Recorder) processH264(t *recTrack, au [][]byte, pts int64, ntp time.Time) {
-	randomAccess := false
 	hasSPS, hasPPS, hasVCL := false, false, false
 	for _, nalu := range au {
 		if len(nalu) == 0 {
@@ -905,13 +920,18 @@ func (r *Recorder) processH264(t *recTrack, au [][]byte, pts int64, ntp time.Tim
 			if !bytes.Equal(r.videoCodec.PPS, nalu) {
 				r.videoCodec.PPS = nalu
 			}
-		case h264.NALUTypeIDR:
-			randomAccess = true
 		}
 		if typ >= 1 && typ <= 5 {
 			hasVCL = true
 		}
 	}
+
+	// An IDR is a random access point, and so is an I-slice preceded by a
+	// recovery-point SEI: some cameras never emit IDR, and treating those
+	// streams as non-random-access would wait forever for a keyframe (and
+	// never inject SPS/PPS). h264.IsRandomAccess handles both; the fMP4
+	// sample's IsNonSyncSample must use the same classification.
+	randomAccess := h264RandomAccess(au)
 
 	// RTSP delivers SPS/PPS out-of-band (SDP); inject them into keyframe AUs.
 	if randomAccess {
@@ -949,10 +969,15 @@ func (r *Recorder) processH264(t *recTrack, au [][]byte, pts int64, ntp time.Tim
 		return
 	}
 
-	var s fmp4.Sample
-	if err := s.FillH264(int32(pts-dts), au); err != nil {
-		r.Logf("fill h264: %v", err)
+	avcc, err := h264.AVCC(au).Marshal()
+	if err != nil {
+		r.Logf("marshal h264: %v", err)
 		return
+	}
+	s := fmp4.Sample{
+		PTSOffset:       int32(pts - dts),
+		IsNonSyncSample: !randomAccess,
+		Payload:         avcc,
 	}
 	r.lastFrameNano.Store(time.Now().UnixNano())
 	t.write(&sample{Sample: &s, dts: dts, ntp: ntp})
@@ -1031,10 +1056,15 @@ func (r *Recorder) processH265(t *recTrack, au [][]byte, pts int64, ntp time.Tim
 		return
 	}
 
-	var s fmp4.Sample
-	if err := s.FillH265(int32(pts-dts), au); err != nil {
-		r.Logf("fill h265: %v", err)
+	avcc, err := h264.AVCC(au).Marshal()
+	if err != nil {
+		r.Logf("marshal h265: %v", err)
 		return
+	}
+	s := fmp4.Sample{
+		PTSOffset:       int32(pts - dts),
+		IsNonSyncSample: !randomAccess,
+		Payload:         avcc,
 	}
 	r.lastFrameNano.Store(time.Now().UnixNano())
 	t.write(&sample{Sample: &s, dts: dts, ntp: ntp})

@@ -17,6 +17,8 @@ import (
 	"github.com/bluenviron/gortsplib/v5/pkg/format/rtpmpeg4audio"
 	"github.com/bluenviron/gortsplib/v5/pkg/format/rtpsimpleaudio"
 	"github.com/pion/rtp"
+
+	"eneverre/internal/rtspfmt"
 )
 
 // TargetRate is the G.711 sample rate (8 kHz).
@@ -287,13 +289,13 @@ func (s *Session) buildEncoder(forma format.Format) error {
 	case *format.G711:
 		enc, err := f.CreateEncoder()
 		if err != nil {
-			return fmt.Errorf("G711 encoder: %w", err)
+			return fmt.Errorf("g711 encoder: %w", err)
 		}
 		s.g711Enc = enc
 	case *format.MPEG4Audio:
 		enc, err := f.CreateEncoder()
 		if err != nil {
-			return fmt.Errorf("AAC encoder: %w", err)
+			return fmt.Errorf("aac encoder: %w", err)
 		}
 		s.aacEnc = enc
 		s.aacTSStep = aacFrameSamples(f)
@@ -302,11 +304,11 @@ func (s *Session) buildEncoder(forma format.Format) error {
 	case *format.Opus:
 		enc, err := f.CreateEncoder()
 		if err != nil {
-			return fmt.Errorf("Opus encoder: %w", err)
+			return fmt.Errorf("opus encoder: %w", err)
 		}
 		s.opusEnc = enc
 	default:
-		return fmt.Errorf("no RTP encoder for %s", forma.Codec())
+		return fmt.Errorf("no RTP encoder for %s", rtspfmt.Name(forma))
 	}
 	return nil
 }
@@ -545,7 +547,7 @@ func formatSummary(m *description.Media) string {
 		if i > 0 {
 			out += ","
 		}
-		out += fmt.Sprintf("%d=%s/%d", f.PayloadType(), f.Codec(), f.ClockRate())
+		out += fmt.Sprintf("%d=%s/%d", f.PayloadType(), rtspfmt.Name(f), f.ClockRate())
 	}
 	return out
 }
