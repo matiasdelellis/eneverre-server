@@ -287,7 +287,7 @@ design) and is deliberately out of scope — those browsers use RTSP instead.
 [media]
 record_dir       = /var/lib/eneverre/recordings
 ;index_path      = /var/lib/eneverre/recordings/index.db
-;record_path     = /var/lib/eneverre/recordings/%path/%Y-%m-%d/%H/%Y-%m-%d_%H-%M-%S-%f
+;record_path     = /var/lib/eneverre/recordings/%path/%Y-%m-%d/%H/%Y-%m-%d_%H-%M-%S-%f%z
 segment_duration = 60s
 part_duration    = 1s          ; recovery-point objective (crash loses ≤ this)
 ;max_part_size   = 50M         ; force a part out past this size (K/M/G, base 1024)
@@ -297,6 +297,12 @@ rtsp_address     = :8554       ; RTSP relay listen address
 ;rtsp_host       = nvr.example.com  ; pin the public host in the `rtsp` URL (else the request host)
 transport        = auto        ; source transport: auto (default) | tcp | udp
 ```
+
+The built-in `record_path` keeps the historical form without `%z` for existing
+installs. New setups should append `%z` (UTC offset) as shown above: without
+it, a daylight-saving fall-back repeats an hour and two segments can reuse a
+wall-clock name or land in the wrong hour/day subtree. The server logs a
+warning at startup when recording is on and `%z` is missing.
 
 The three on/off switches (`mse`, `relay`, `record` — all `true` by default)
 are covered above; [`doc/example/README.md`](example/README.md#media) documents

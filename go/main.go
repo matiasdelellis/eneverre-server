@@ -251,6 +251,15 @@ func main() {
 	// missing [media] section (cfg.Media == nil) still yields the defaults;
 	// recordings land under the record_dir resolved from cfg.DataDir.
 	mopts := media.OptionsFromSection(cfg.Media, cfg.DataDir)
+	// MediaMTX added this warning after DST incidents: without %z, the
+	// fall-back hour repeats and two segments can be named for the same
+	// wall-clock instant (or be placed in the wrong day/hour subtree). The
+	// default keeps the historical layout for existing installs, so warn
+	// instead of silently changing where their recordings land.
+	if mopts.RecordEnabled && !strings.Contains(mopts.RecordPath, "%z") {
+		slog.Warn("media: record_path has no %z timezone specifier; daylight-saving changes can overwrite or misplace segments",
+			"record_path", mopts.RecordPath)
+	}
 	mopts.RelayAuthorize = func(path string) (string, bool) {
 		cam, token, ok := strings.Cut(path, "/")
 		if !ok || cam == "" || token == "" {

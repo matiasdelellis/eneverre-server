@@ -232,7 +232,7 @@ are ANDed, so a camera can opt out but never opt back in.
 ;relay            = true       ; global toggle for the RTSP relay
 ;record           = true       ; global toggle for disk recording
 ;record_dir       = /var/lib/eneverre/recordings
-;record_path      = /var/lib/eneverre/recordings/%path/%Y-%m-%d/%H/%Y-%m-%d_%H-%M-%S-%f
+;record_path      = /var/lib/eneverre/recordings/%path/%Y-%m-%d/%H/%Y-%m-%d_%H-%M-%S-%f%z
 ;index_path       = /var/lib/eneverre/recordings/index.db  ; segment index DB
 ;cache_dir        = /var/lib/eneverre/cache                ; gap-fill frame cache
 ;segment_duration = 60s        ; min segment length
@@ -262,14 +262,19 @@ overridable per camera:
  * **record_dir:** Where segments are written. Default
    `/var/lib/eneverre/recordings` when it exists, else `<data_dir>/recordings`.
  * **record_path:** Segment path pattern; must contain `%path` and time
-   specifiers including `%f`. Default
-   `<record_dir>/%path/%Y-%m-%d/%H/%Y-%m-%d_%H-%M-%S-%f`, so a recording
-   started at 10:30:45.123456 on 2025-01-15 for `camera01` lands at
-   `<record_dir>/camera01/2025-01-15/10/2025-01-15_10-30-45-123456.mp4`. Each
-   camera's day is its own subtree, which keeps the file count per directory
-   small; the full timestamp keeps segments unique across day/hour boundaries.
-   `retain` wipes old segments by index, not by path, so the layout is
-   independent of the rotation policy.
+   specifiers including `%f`. The historical default
+   `<record_dir>/%path/%Y-%m-%d/%H/%Y-%m-%d_%H-%M-%S-%f` is kept for existing
+   installs, so a recording started at 10:30:45.123456 on 2025-01-15 for
+   `camera01` lands at
+   `<record_dir>/camera01/2025-01-15/10/2025-01-15_10-30-45-123456.mp4`. Add
+   `%z` (`...-%f%z`) on new setups: it records the UTC offset, so a
+   daylight-saving fall-back cannot reuse a wall-clock name or place the
+   segment in the wrong hour/day subtree. The server logs a warning at startup
+   when recording is on and `%z` is missing. Each camera's day is its own
+   subtree, which keeps the file count per directory small; the full timestamp
+   keeps segments unique across day/hour boundaries. `retain` wipes old
+   segments by index, not by path, so the layout is independent of the
+   rotation policy.
  * **index_path:** The segment index DB. Default `<record_dir>/index.db`.
    Rebuild it with `--reindex` if it is lost or corrupt.
  * **cache_dir:** Generated assets — currently the black "NO RECORDING"
