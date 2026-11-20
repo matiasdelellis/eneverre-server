@@ -521,7 +521,7 @@ func (a *App) handleAppUpdateFile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Content-Length", strconv.FormatInt(fi.Size(), 10))
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	// A 100MB+ build on a slow link takes well over the global WriteTimeout
 	// (30s); the response size is bounded by the file on disk.
 	clearWriteDeadline(w, "build download")

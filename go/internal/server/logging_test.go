@@ -1,6 +1,7 @@
 package server
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -139,5 +140,33 @@ func TestAccessLogRedaction(t *testing.T) {
 	}
 	if !strings.Contains(got, "start=10") {
 		t.Errorf("logQuery dropped a harmless param: %q", got)
+	}
+}
+
+type readerFromWriter struct {
+	http.ResponseWriter
+	used bool
+}
+
+func (w *readerFromWriter) ReadFrom(r io.Reader) (int64, error) {
+	w.used = true
+	return io.Copy(io.Discard, r)
+}
+
+func TestStatusRecorderReadFromKeepsCounters(t *testing.T) {
+	under := &readerFromWriter{ResponseWriter: httptest.NewRecorder()}
+	rec := &statusRecorder{ResponseWriter: under, status: http.StatusOK}
+
+	// LimitedReader deliberately has no WriteTo, so io.Copy takes the
+	// destination's ReadFrom path instead of the source's WriteTo.
+	n, err := io.Copy(rec, io.LimitReader(strings.NewReader("abcdef"), 6))
+	if err != nil || n != 6 {
+		t.Fatalf("io.Copy = %d, %v; want 6, nil", n, err)
+	}
+	if !under.used {
+		t.Error("statusRecorder hid the underlying ReaderFrom (sendfile path lost)")
+	}
+	if rec.bytes != 6 || rec.status != http.StatusOK || !rec.written {
+		t.Errorf("recorder counters = bytes:%d status:%d written:%v", rec.bytes, rec.status, rec.written)
 	}
 }

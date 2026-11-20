@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -44,6 +45,25 @@ func (r *statusRecorder) Flush() {
 		f.Flush()
 	}
 }
+
+// ReadFrom keeps io.Copy on the underlying ResponseWriter's sendfile path
+// (APK and clip downloads) instead of a userspace buffer, while still counting
+// the bytes and recording the implicit 200. writerOnly hides this method on
+// the fallback so io.Copy cannot recurse into it.
+func (r *statusRecorder) ReadFrom(src io.Reader) (int64, error) {
+	if !r.written {
+		r.status = http.StatusOK
+		r.written = true
+	}
+	if rf, ok := r.ResponseWriter.(io.ReaderFrom); ok {
+		n, err := rf.ReadFrom(src)
+		r.bytes += int(n)
+		return n, err
+	}
+	return io.Copy(writerOnly{r}, src)
+}
+
+type writerOnly struct{ io.Writer }
 
 // Unwrap exposes the wrapped ResponseWriter so http.ResponseController can reach
 // the underlying connection — needed by streaming handlers that clear the
