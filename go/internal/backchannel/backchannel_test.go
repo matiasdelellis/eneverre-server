@@ -47,7 +47,8 @@ func TestEncodeSilenceBlock(t *testing.T) {
 func TestEncodeDeterministicAndSigned(t *testing.T) {
 	// Same input → same output, and a value differs from its negation (the sign
 	// is actually encoded, not dropped).
-	if linearToALaw(1000) != linearToALaw(1000) {
+	first, second := linearToALaw(1000), linearToALaw(1000)
+	if first != second {
 		t.Error("linearToALaw not deterministic")
 	}
 	if linearToALaw(1000) == linearToALaw(-1000) {
@@ -159,18 +160,3 @@ func TestADTSHeaderLen(t *testing.T) {
 		t.Errorf("adtsHeaderLen(CRC) = %d, want 9", got)
 	}
 }
-
-// --- SDP ------------------------------------------------------------------
-
-const sampleSDP = `v=0
-o=- 0 0 IN IP4 127.0.0.1
-s=Backchannel
-m=video 0 RTP/AVP 96
-a=rtpmap:96 H264/90000
-a=recvonly
-a=control:track1
-m=audio 0 RTP/AVP 8
-a=rtpmap:8 PCMA/8000
-a=sendonly
-a=control:rtsp://cam/track2
-`

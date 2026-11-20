@@ -6,7 +6,7 @@ import (
 
 	"github.com/bluenviron/gortsplib/v5/pkg/description"
 	"github.com/bluenviron/gortsplib/v5/pkg/format"
-	psdp "github.com/bluenviron/gortsplib/v5/pkg/sdp"
+	"github.com/bluenviron/gortsplib/v5/pkg/sdpunmarshaler"
 )
 
 // Real SDP from a thingino camera (prudynt): the backchannel is track0 and it
@@ -52,12 +52,12 @@ a=control:track2
 
 func parseSession(t *testing.T, raw string) *description.Session {
 	t.Helper()
-	var ssd psdp.SessionDescription
-	if err := ssd.Unmarshal([]byte(raw)); err != nil {
+	sd, err := sdpunmarshaler.Unmarshal([]byte(raw))
+	if err != nil {
 		t.Fatalf("parse raw SDP: %v", err)
 	}
 	var desc description.Session
-	if err := desc.Unmarshal(&ssd); err != nil {
+	if err := desc.Unmarshal2(sd); err != nil {
 		t.Fatalf("gortsplib parse: %v", err)
 	}
 	return &desc

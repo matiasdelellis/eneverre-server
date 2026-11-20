@@ -34,3 +34,9 @@ jobs:
         # to; -count=1 skips the test cache so a cached green run can't hide a
         # regression.
         run: go -C go test -race -count=1 ./...
+
+      - name: staticcheck
+        run: go -C go run honnef.co/go/tools/cmd/staticcheck@v0.6.1 ./...
+
+      - name: govulncheck
+        run: go -C go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

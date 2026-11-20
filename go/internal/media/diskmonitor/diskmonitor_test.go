@@ -36,8 +36,6 @@ func (f *fakeStatfs) next(string) (uint64, error) {
 	return v, nil
 }
 
-func (f *fakeStatfs) callCount() int64 { return f.calls.Load() }
-
 func TestWatcherTransitions(t *testing.T) {
 	fs := &fakeStatfs{}
 	// 1 GiB low water. Script: 1.5G (above), 0.5G (below, fire OnLow),

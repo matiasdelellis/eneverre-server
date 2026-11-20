@@ -12,15 +12,6 @@ import (
 	"testing"
 )
 
-// ioNopCloser is a tiny shim so the test file does not need to import
-// io alone for a single helper.
-func ioNopCloser(r io.Reader) io.ReadCloser {
-	if rc, ok := r.(io.ReadCloser); ok {
-		return rc
-	}
-	return io.NopCloser(r)
-}
-
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
 	root := t.TempDir()
