@@ -5,7 +5,7 @@ go/eneverre
 go/eneverre.exe
 /dist
 
-# Runtime data (config, sqlite db, mediamtx credentials)
+# Runtime data (config, sqlite databases, generated cache)
 data/
 data-*/
 *.db
@@ -13,3 +13,5 @@ data-*/
 *.db-shm
 *.sqlite3
 *.log
+__pycache__/
+*.pyc

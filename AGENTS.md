@@ -94,8 +94,8 @@ adds `gortsplib` (RTSP client) + `mediacommon` (fMP4) + `pion/*` (RTP/SDP).
 All code lives under `go/` (module `eneverre`).
 - `go/main.go` — bootstrap: `config.Load()`, `store.Open()`+`store.Init()`,
   `mediaauth.NewStore(db)` (the media/RTSP signing key, created after the
-  schema exists), `camera.Load()`. The embedded engine is
-  always built and started when any camera has a `source` URL — live MSE,
+  schema exists), `camera.SeedFromINI()` / `camera.LoadSpecs()`. The embedded
+  engine is always built and started when any camera has a `source` URL — live MSE,
   the RTSP relay and disk recording are all on by default. Set `[media]
   record = false` for **live-only mode** (per-camera `record = false` opts
   individual cameras out either way). `server.SetMediaEngine()` wires the engine into the
@@ -600,7 +600,7 @@ see request query strings and the more verbose media-engine traces
   a schedule still referenced by a camera is refused (409).
 - The embedded engine (live MSE, RTSP relay, recording) is always active for
   any camera with a `source` URL — there is no mode where it's off.
-  `[media]` only toggles **recording** (default off) and tunes its
+  `[media]` only toggles **recording** (default on) and tunes its
   paths/timing/retention. With recording on for a camera, its recordings
   endpoints (list/get/timeline/gaps, HLS VOD under `/recordings/hls/*`)
   serve from the in-process segment index; with it off, those answer 404
