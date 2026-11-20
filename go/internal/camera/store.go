@@ -239,6 +239,36 @@ func (st *Store) Delete(id string) error {
 	return nil
 }
 
+// PrivacyStates returns the persisted runtime privacy flag for every camera
+// that is currently paused. It is state, not configuration: the server writes
+// it on each manual toggle and heartbeat reading, and main seeds the engine
+// with it before Start so a camera that was in privacy never connects during
+// the startup heartbeat window.
+func (st *Store) PrivacyStates() (map[string]bool, error) {
+	rows, err := st.db.Query(`SELECT id FROM cameras WHERE privacy_on = 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// SetPrivacyState persists one camera's runtime privacy flag. Callers treat a
+// failure as best-effort: a DB error must not undo a toggle that already took
+// effect on the engine and the camera.
+func (st *Store) SetPrivacyState(id string, on bool) error {
+	_, err := st.db.Exec(`UPDATE cameras SET privacy_on = ? WHERE id = ?`, on, id)
+	return err
+}
+
 // Count returns the number of stored cameras. Used by the seed to decide
 // whether the INI import should run.
 func (st *Store) Count() (int, error) {

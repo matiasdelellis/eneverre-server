@@ -193,6 +193,24 @@ func main() {
 	if err != nil {
 		fatal("load cameras failed", "err", err)
 	}
+	// Persisted runtime privacy: applied to the engine before it starts, so a
+	// camera that was paused when the server stopped does not connect during
+	// the startup heartbeat window. The heartbeat refreshes the state (both
+	// directions) once it reaches the camera.
+	privacyStates, err := camStore.PrivacyStates()
+	if err != nil {
+		fatal("load privacy state failed", "err", err)
+	}
+	// An always-on camera (`privacy = false`) must never be paused, even if a
+	// stale row says it was before the capability changed. A disabled camera is
+	// never started; its heartbeat also stays parked until it is re-enabled,
+	// which re-runs the seed and applies the firmware state.
+	initialPaused := make(map[string]bool, len(privacyStates))
+	for _, c := range cams {
+		if c.Enabled && c.Capabilities.Privacy && privacyStates[c.ID] {
+			initialPaused[c.ID] = true
+		}
+	}
 	schedStore := schedule.NewStore(db)
 
 	// Strip the "static/" prefix so the embedded files are served from root.
@@ -258,11 +276,16 @@ func main() {
 		slog.Info("reindex requested: rebuilding recording index from disk before start")
 		engine.ReindexAll(cams)
 	}
+	if len(initialPaused) > 0 {
+		slog.Info("privacy: restoring paused cameras before engine start", "count", len(initialPaused))
+	}
+	engine.SetInitialPaused(initialPaused)
 	engine.Start(cams)
 
 	app := server.New(cfg, db, camStore, schedStore, cams, uiFS, opts.staticCacheControl,
 		int64(accessHours)*3600, int64(refreshDays)*86400, updatesRegistry)
 	app.SetMediaAuth(mediaAuth)
+	app.SetInitialPrivacy(initialPaused)
 	app.SetMediaEngine(engine)
 	secApp.Store(app)
 	app.SetVersion(version)

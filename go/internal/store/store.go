@@ -106,7 +106,10 @@ var schema = []string{
 	// are ignored and cameras are created/deleted through the API. Booleans are
 	// stored as 0/1 with the same defaults the INI parser applies; the thingino
 	// PTZ coordinates default to -1 ("unset"). sort_order preserves the display
-	// order (the INI seed used the alphabetical filename order).
+	// order (the INI seed used the alphabetical filename order). privacy_on is
+	// runtime state, not the `privacy` capability: it remembers the last pause
+	// so the engine can start a camera parked instead of connecting until the
+	// first heartbeat refresh lands.
 	`CREATE TABLE IF NOT EXISTS cameras (
 		id TEXT PRIMARY KEY,
 		name TEXT NOT NULL DEFAULT '',
@@ -138,7 +141,8 @@ var schema = []string{
 		sort_order INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL DEFAULT 0,
 		schedule_id TEXT NOT NULL DEFAULT '',
-		enabled INTEGER NOT NULL DEFAULT 1
+		enabled INTEGER NOT NULL DEFAULT 1,
+		privacy_on INTEGER NOT NULL DEFAULT 0
 	)`,
 	// Recording schedules (named programs). A camera references one by its
 	// schedule_id; the server pauses the camera's pipeline outside the schedule's
@@ -165,6 +169,9 @@ var migrations = []string{
 	// enabled was added after the cameras table shipped; existing DBs need
 	// it backfilled to the same default the CREATE TABLE uses (enabled).
 	`ALTER TABLE cameras ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`,
+	// privacy_on persists the last runtime privacy state so a restart can
+	// start the camera paused, before the heartbeat seed reaches it.
+	`ALTER TABLE cameras ADD COLUMN privacy_on INTEGER NOT NULL DEFAULT 0`,
 	// role scopes a token independently of its user: device-login sessions are
 	// deliberately issued as ordinary users even when an admin approves them.
 	// NULL keeps the historical behavior (the user's current role).

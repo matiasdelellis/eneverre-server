@@ -236,6 +236,11 @@ type Engine struct {
 	broadcasters map[string]*live.Broadcaster // camera id -> live MSE broadcaster
 	recorders    []*recorder.Recorder
 	ctrls        map[string]*camCtrl // camera id -> retry-loop pause control
+	// initialPaused marks cameras that Start must create already paused. It
+	// carries the persisted privacy state across the startup heartbeat window
+	// and is cleared once Start has wired every camera, so a later AddCamera
+	// starts normally. Guarded by mu.
+	initialPaused map[string]bool
 
 	// Async segment indexer. A completed segment's index.Insert carries a WAL
 	// fsync and — because it runs inside recorder.OnSegment, which fires from
@@ -525,6 +530,26 @@ func (e *Engine) enqueueIndex(seg index.Segment) {
 	}
 }
 
+// SetInitialPaused marks cameras that the next Start must create already
+// paused. Call it before Start with the persisted privacy state: a camera that
+// was paused when the server stopped then never connects during the startup
+// heartbeat window. Start clears the set once every camera has been wired, so
+// a camera added later (create/update) starts normally.
+func (e *Engine) SetInitialPaused(states map[string]bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.initialPaused = nil
+	for id, on := range states {
+		if !on {
+			continue
+		}
+		if e.initialPaused == nil {
+			e.initialPaused = make(map[string]bool, len(states))
+		}
+		e.initialPaused[id] = true
+	}
+}
+
 // Start begins serving every camera that has a Source URL and at least one of
 // MSE, relay, or recording enabled. Each camera runs in its own goroutine
 // (retry loop); Start returns immediately. MSE, relay, and recording are gated
@@ -549,6 +574,11 @@ func (e *Engine) Start(cams []camera.Camera) {
 			recording++
 		}
 	}
+	// The initial-pause set only applies to the cameras just wired; a later
+	// AddCamera must not inherit a stale privacy flag from startup.
+	e.mu.Lock()
+	e.initialPaused = nil
+	e.mu.Unlock()
 
 	if e.opts.Retain > 0 && e.cleaner != nil {
 		e.wg.Add(1)
@@ -916,6 +946,12 @@ func (e *Engine) startCamera(cam camera.Camera, mseOn, relayOn, record bool) {
 	rec.ShouldStop = func() bool { return ctrl.isPaused() || camCtx.Err() != nil }
 
 	e.mu.Lock()
+	if e.initialPaused[id] {
+		// Born paused: the retry loop parks before its first connect, so a
+		// camera that was in privacy never records or transmits while the
+		// startup heartbeat is still in flight.
+		ctrl.setPaused(true)
+	}
 	e.recorders = append(e.recorders, rec)
 	e.ctrls[id] = ctrl
 	e.mu.Unlock()

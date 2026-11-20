@@ -393,6 +393,13 @@ func (a *App) handleUpdateCamera(w http.ResponseWriter, r *http.Request) {
 	// Reset runtime state and re-probe: the thingino/backchannel config may have
 	// changed, so the old talk-codec/position/heartbeat state no longer applies.
 	a.dropCameraState(id)
+	// `privacy = false` means always-on: a persisted pause from before the
+	// capability was removed must not park the camera on the next start.
+	if !cam.Capabilities.Privacy && a.camStore != nil {
+		if err := a.camStore.SetPrivacyState(id, false); err != nil {
+			slog.Warn("privacy state clear failed", "camera", id, "err", err)
+		}
+	}
 	// Manual privacy is the operator's intent, not derived config: carry it
 	// over, or editing a paused camera (even just its name) would resume
 	// recording and transmission. The fresh pipeline starts unpaused, so

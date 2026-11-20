@@ -105,9 +105,10 @@ type App struct {
 	cleanupGrace int64
 
 	// privacy tracks the live privacy (lens blackout) state per camera id. It is
-	// seeded once at startup from each camera's slow heartbeat and thereafter
-	// updated whenever the privacy endpoint toggles it. Guarded by privacyMu
-	// since handlers run concurrently and /api/cameras reads it.
+	// seeded before serving from the persisted cameras.privacy_on rows
+	// (SetInitialPrivacy), refreshed by the slow heartbeat and updated whenever
+	// the privacy endpoint toggles it. Guarded by privacyMu since handlers run
+	// concurrently and /api/cameras reads it.
 	privacyMu sync.RWMutex
 	privacy   map[string]bool
 	// privacyGen counts manual privacy writes per camera (handlePrivacy, and
@@ -381,6 +382,20 @@ func (a *App) PrivacyState(id string) bool {
 	return a.privacy[id]
 }
 
+// SetInitialPrivacy seeds the runtime privacy map from the persisted camera
+// state. Called once at startup, before SetMediaEngine, so /api/cameras
+// withholds the live URLs from the first request instead of waiting for the
+// heartbeat seed, and SetMediaEngine re-applies the pause to every camera.
+func (a *App) SetInitialPrivacy(states map[string]bool) {
+	a.privacyMu.Lock()
+	defer a.privacyMu.Unlock()
+	for id, on := range states {
+		if on {
+			a.privacy[id] = true
+		}
+	}
+}
+
 // SetMediaEngine attaches the embedded media engine. Called from main after the
 // engine is started, so the playback/live handlers serve from it. A nil
 // engine means the [media] section is not configured; the playback endpoints
@@ -389,10 +404,10 @@ func (a *App) SetMediaEngine(e *media.Engine) {
 	a.engineMu.Lock()
 	a.engine = e
 	a.engineMu.Unlock()
-	// Re-apply any privacy state already seeded (thingino cameras that booted in
-	// privacy) so a boot-time privacy state also pauses recording + transmission,
-	// regardless of whether the heartbeat seed ran before or after the engine attached.
-	// SetPrivacy is idempotent, so overlapping with the heartbeat seed is harmless.
+	// Re-apply any privacy state already seeded (the persisted rows loaded before
+	// Start, or a heartbeat that landed before the engine attached) so it pauses
+	// recording + transmission even if the heartbeat seed runs later. SetPrivacy
+	// is idempotent, so overlapping with the heartbeat is harmless.
 	a.privacyMu.RLock()
 	on := make([]string, 0, len(a.privacy))
 	for id, p := range a.privacy {
@@ -554,8 +569,9 @@ func (a *App) seedHeartbeats() {
 // background (no-op for cameras without thingino credentials). Called at
 // startup by seedHeartbeats, again when a camera is created or updated, and
 // on every heartbeatLoop tick. One fetch feeds both consumers: the privacy
-// state map (which also re-pauses a camera that booted in privacy) and the
-// heartbeat cache served by /api/status.
+// state map (which re-pauses a camera found in privacy and persists the
+// firmware value for the next start) and the heartbeat cache served by
+// /api/status.
 func (a *App) seedHeartbeatFor(c camera.Camera) {
 	if !c.Enabled || c.ThinginoURL == "" || c.ThinginoAPIKey == "" {
 		return
@@ -601,6 +617,14 @@ func (a *App) seedHeartbeatFor(c camera.Camera) {
 		a.privacyMu.Unlock()
 		if e := a.heartbeatEngine(); e != nil {
 			e.SetPrivacy(c.ID, on || off)
+		}
+		// Remember the firmware state too: it can be changed on the camera
+		// itself, and the next startup must start it parked if it is in
+		// privacy then.
+		if a.camStore != nil {
+			if err := a.camStore.SetPrivacyState(c.ID, on); err != nil {
+				slog.Warn("privacy state persist failed", "camera", c.ID, "err", err)
+			}
 		}
 	}()
 }
@@ -1566,6 +1590,14 @@ func (a *App) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 	a.privacyMu.Unlock()
 	if a.engine != nil {
 		a.engine.SetPrivacy(cam.ID, enable || off)
+	}
+	// Persist the manual intent so a restart can start this camera parked
+	// before the heartbeat reaches it. Best-effort: the toggle already took
+	// effect on the camera and the engine.
+	if a.camStore != nil {
+		if err := a.camStore.SetPrivacyState(cam.ID, enable); err != nil {
+			slog.Error("privacy state persist failed", "camera", cam.ID, "privacy", enable, "err", err)
+		}
 	}
 
 	if body != nil {

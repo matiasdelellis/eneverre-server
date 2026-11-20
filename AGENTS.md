@@ -574,9 +574,13 @@ see request query strings and the more verbose media-engine traces
   recorder and parks its retry loop (a per-camera `camCtrl` in `engine.go`);
   `OnSourceLost` then tears down the live MSE broadcast + RTSP relay and the
   in-progress segment is finalized/indexed. State lives in `App.privacy` (a
-  per-camera in-memory map), seeded once at startup from each thingino camera's
-  slow heartbeat (`seedPrivacy`, concurrent, best-effort — unreachable cameras
-  stay `false`; a camera that booted in privacy is re-paused via `SetMediaEngine`).
+  per-camera in-memory map) backed by `cameras.privacy_on`: `main` loads the
+  persisted rows before `engine.Start` and `Engine.SetInitialPaused` creates
+  those cameras already parked, so a restart never connects a paused camera
+  while the heartbeat is in flight. `App.SetInitialPrivacy` seeds the API map
+  from the same rows, and the slow heartbeat (`seedHeartbeatFor`, concurrent,
+  best-effort) refreshes both directions afterwards; an unreachable camera
+  keeps its persisted value.
   On thingino cameras privacy additionally drives the firmware lens blackout and
   moves the PTZ to `privacy_x`/`privacy_y` on enable, back to `home_x`/`home_y`
   on disable (`home_x/y` and `privacy_x/y` default to `-1` → no auto-move).

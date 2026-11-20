@@ -483,3 +483,44 @@ func TestSeedFromINIDerivesID(t *testing.T) {
 		t.Error("INI `id` key was honored; it must be ignored")
 	}
 }
+
+// TestPrivacyStatePersistence pins the runtime-privacy column that lets the
+// engine start a camera parked before the first heartbeat arrives.
+func TestPrivacyStatePersistence(t *testing.T) {
+	st := NewStore(testDB(t))
+	if _, err := st.Create(sampleSpec(), 1); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	states, err := st.PrivacyStates()
+	if err != nil || len(states) != 0 {
+		t.Fatalf("initial PrivacyStates = %v, %v; want empty", states, err)
+	}
+
+	if err := st.SetPrivacyState("frente", true); err != nil {
+		t.Fatalf("SetPrivacyState(true): %v", err)
+	}
+	states, err = st.PrivacyStates()
+	if err != nil || !states["frente"] {
+		t.Fatalf("PrivacyStates after enable = %v, %v", states, err)
+	}
+
+	if err := st.SetPrivacyState("frente", false); err != nil {
+		t.Fatalf("SetPrivacyState(false): %v", err)
+	}
+	if states, err = st.PrivacyStates(); err != nil || len(states) != 0 {
+		t.Fatalf("PrivacyStates after disable = %v, %v", states, err)
+	}
+
+	// Deleting the camera drops its state with the row; a future camera reusing
+	// the id must not inherit it.
+	if err := st.SetPrivacyState("frente", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Delete("frente"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if states, err = st.PrivacyStates(); err != nil || len(states) != 0 {
+		t.Fatalf("PrivacyStates after delete = %v, %v", states, err)
+	}
+}

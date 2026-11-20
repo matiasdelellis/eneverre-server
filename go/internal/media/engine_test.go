@@ -242,3 +242,53 @@ func TestLowDiskStateWithMonitor(t *testing.T) {
 // (Cleaner.PurgeToFree) and is covered by retention's own tests. The engine
 // only wires the disk monitor's OnLow callback to it; that wiring is exercised
 // by the LowDiskState tests above and by integration use.
+
+// TestSetInitialPaused pins the startup privacy hand-off: only true entries
+// are remembered, and Start consumes the set so a camera added later (create
+// or update) is not stuck paused by a stale startup flag.
+func TestSetInitialPaused(t *testing.T) {
+	e := &Engine{}
+	e.SetInitialPaused(map[string]bool{"a": true, "b": false, "c": true})
+	if !e.initialPaused["a"] || e.initialPaused["b"] || !e.initialPaused["c"] {
+		t.Fatalf("initialPaused = %v, want only a and c", e.initialPaused)
+	}
+
+	e.Start(nil)
+	if e.initialPaused != nil {
+		t.Fatalf("Start left initialPaused = %v, want nil", e.initialPaused)
+	}
+}
+
+// TestStartHonorsInitialPaused is the regression test for the startup privacy
+// window: a camera whose persisted state was "paused" must be wired with its
+// retry loop already parked, so it never connects while the heartbeat seed is
+// still in flight.
+func TestStartHonorsInitialPaused(t *testing.T) {
+	opts := DefaultOptions()
+	opts.RecordEnabled = false
+	opts.RelayEnabled = false
+	opts.MSEEnabled = true
+	e, err := New(opts)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer e.Close()
+
+	e.SetInitialPaused(map[string]bool{"cam": true, "other": false})
+	e.Start([]camera.Camera{{
+		ID: "cam", Name: "Cam", Enabled: true,
+		Source: "rtsp://127.0.0.1:1/unreachable",
+		MSE:    true, Relay: false, Record: false,
+		Width: 16, Height: 9,
+	}})
+
+	e.mu.RLock()
+	ctrl := e.ctrls["cam"]
+	e.mu.RUnlock()
+	if ctrl == nil {
+		t.Fatal("camera was not supervised by the engine")
+	}
+	if !ctrl.isPaused() {
+		t.Fatal("camera started unpaused despite a persisted privacy state")
+	}
+}
