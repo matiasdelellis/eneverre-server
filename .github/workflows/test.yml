@@ -1,0 +1,36 @@
+name: test
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache: true
+          cache-dependency-path: go/go.sum
+
+      - name: go vet
+        run: go -C go vet ./...
+
+      - name: go test
+        # -race catches the concurrency bugs the recorder/relay code is prone
+        # to; -count=1 skips the test cache so a cached green run can't hide a
+        # regression.
+        run: go -C go test -race -count=1 ./...
