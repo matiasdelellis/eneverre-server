@@ -59,6 +59,18 @@ func TestFetchSnapshotAcceptsRasterImages(t *testing.T) {
 	}
 }
 
+func TestFetchSnapshotRejectsOversizedBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write(make([]byte, maxSnapshotBytes+1))
+	}))
+	defer srv.Close()
+
+	if _, _, err := fetchSnapshot(context.Background(), srv.URL); err == nil {
+		t.Fatal("oversized snapshot was accepted (truncated with a 200)")
+	}
+}
+
 func TestRedactURLStripsCredentials(t *testing.T) {
 	got := redactURL("http://user:pass@camera.local/snap.jpg?token=secret")
 	if strings.Contains(got, "user") || strings.Contains(got, "pass") || strings.Contains(got, "secret") {

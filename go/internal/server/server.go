@@ -1680,9 +1680,14 @@ func fetchSnapshot(ctx context.Context, url string) ([]byte, string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("upstream status %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSnapshotBytes))
+	// Read one byte past the limit so an oversized body is an explicit error
+	// instead of a silently truncated JPEG with a 200.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSnapshotBytes+1))
 	if err != nil {
 		return nil, "", err
+	}
+	if len(body) > maxSnapshotBytes {
+		return nil, "", fmt.Errorf("snapshot exceeds %d bytes", maxSnapshotBytes)
 	}
 	// Only raster image types are proxied. A camera (or a compromised one)
 	// answering image/svg+xml would otherwise serve active content with the

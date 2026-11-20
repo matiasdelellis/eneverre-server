@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -68,7 +69,8 @@ func (a *App) handlePlaybackList(w http.ResponseWriter, r *http.Request) {
 	}
 	segs, err := a.engine.Index().Range(cam.ID, &from, &to)
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("playback list failed", "camera", cam.ID, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not read recordings")
 		return
 	}
 	out := make([]map[string]any, 0, len(segs))
@@ -104,7 +106,8 @@ func (a *App) handleRecordingPaths(w http.ResponseWriter, r *http.Request) {
 	}
 	paths, err := a.engine.Index().Paths()
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("recording paths query failed", "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not read recordings")
 		return
 	}
 	visible := make([]string, 0, len(paths))
@@ -126,7 +129,8 @@ func (a *App) handlePlaybackTimeline(w http.ResponseWriter, r *http.Request) {
 	}
 	tl, err := a.engine.Index().Timeline(cam.ID)
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("playback timeline failed", "camera", cam.ID, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not read recordings")
 		return
 	}
 	resp := map[string]any{"count": tl.Count, "start": nil, "end": nil}
@@ -153,7 +157,8 @@ func (a *App) handlePlaybackGaps(w http.ResponseWriter, r *http.Request) {
 	}
 	gaps, err := a.engine.Index().Gaps(cam.ID, &from, &to, time.Second)
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("playback gaps failed", "camera", cam.ID, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not read recordings")
 		return
 	}
 	out := make([]map[string]any, 0, len(gaps))
@@ -309,7 +314,8 @@ func (a *App) playbackGetEngine(w http.ResponseWriter, r *http.Request, cam *cam
 
 	segs, err := a.engine.Index().Range(cam.ID, &t, &end)
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("playback clip range failed", "camera", cam.ID, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not read recordings")
 		return
 	}
 	if len(segs) == 0 {

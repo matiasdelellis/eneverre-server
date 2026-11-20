@@ -38,7 +38,8 @@ func (a *App) handleListServiceTokens(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := a.serviceTokens.List()
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("service tokens: list failed", "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not list service tokens")
 		return
 	}
 	if list == nil {
@@ -84,7 +85,8 @@ func (a *App) handleCreateServiceToken(w http.ResponseWriter, r *http.Request) {
 			httpError(w, http.StatusUnprocessableEntity, "Unknown user: "+req.Username)
 			return
 		}
-		httpError(w, http.StatusUnprocessableEntity, err.Error())
+		slog.Error("service tokens: create failed", "username", req.Username, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not create the service token")
 		return
 	}
 	slog.Info("service token created", "id", tok.ID, "name", tok.Name,
@@ -110,7 +112,8 @@ func (a *App) handleRevokeServiceToken(w http.ResponseWriter, r *http.Request) {
 			httpError(w, http.StatusNotFound, "Service token not found")
 			return
 		}
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("service tokens: revoke failed", "id", id, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not revoke the service token")
 		return
 	}
 	slog.Info("service token revoked", "id", id)

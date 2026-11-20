@@ -3,6 +3,7 @@ package server
 import (
 	"database/sql"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 
@@ -134,12 +135,14 @@ func (a *App) handleGetUserCameras(w http.ResponseWriter, r *http.Request) {
 			httpError(w, http.StatusNotFound, "User not found")
 			return
 		}
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("acl: user lookup failed", "username", username, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not read the camera ACL")
 		return
 	}
 	view, err := a.cameraACLView(username)
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("acl: read failed", "username", username, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not read the camera ACL")
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
@@ -156,7 +159,8 @@ func (a *App) handlePutUserCameras(w http.ResponseWriter, r *http.Request) {
 			httpError(w, http.StatusNotFound, "User not found")
 			return
 		}
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("acl: user lookup failed", "username", username, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not update the camera ACL")
 		return
 	}
 	var req cameraACLRequest
@@ -180,7 +184,8 @@ func (a *App) handlePutUserCameras(w http.ResponseWriter, r *http.Request) {
 	}
 	tx, err := a.db.Begin()
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("acl: begin failed", "username", username, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not update the camera ACL")
 		return
 	}
 	defer tx.Rollback()
@@ -189,27 +194,32 @@ func (a *App) handlePutUserCameras(w http.ResponseWriter, r *http.Request) {
 		flag = 1
 	}
 	if _, err := tx.Exec("UPDATE users SET acl_restricted = ? WHERE username = ?", flag, username); err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("acl: update flag failed", "username", username, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not update the camera ACL")
 		return
 	}
 	if _, err := tx.Exec("DELETE FROM camera_acl WHERE username = ?", username); err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("acl: clear failed", "username", username, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not update the camera ACL")
 		return
 	}
 	for _, id := range ids {
 		if _, err := tx.Exec(
 			"INSERT INTO camera_acl (username, camera_id) VALUES (?, ?)", username, id); err != nil {
-			httpError(w, http.StatusInternalServerError, err.Error())
+			slog.Error("acl: insert failed", "username", username, "camera", id, "err", err)
+			httpError(w, http.StatusInternalServerError, "Could not update the camera ACL")
 			return
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("acl: commit failed", "username", username, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not update the camera ACL")
 		return
 	}
 	view, err := a.cameraACLView(username)
 	if err != nil {
-		httpError(w, http.StatusInternalServerError, err.Error())
+		slog.Error("acl: read after update failed", "username", username, "err", err)
+		httpError(w, http.StatusInternalServerError, "Could not read the camera ACL")
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
