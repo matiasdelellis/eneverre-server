@@ -42,6 +42,10 @@ const (
 	// deviceCreatesPerWindow caps pairing codes one client may request per
 	// 5 minutes (a code lives 300s; a TV needs one, a few retries at most).
 	deviceCreatesPerWindow = 10
+	// deviceVerifiesPerWindow caps pairing-code guesses per user and client
+	// IP per 5 minutes. With 6 hex characters (24 bits) and a 300s code,
+	// five attempts leave a negligible chance of guessing a live code.
+	deviceVerifiesPerWindow = 5
 )
 
 // authThrottle counts recent authentication failures per key ("ip:…" and

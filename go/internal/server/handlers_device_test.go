@@ -28,6 +28,9 @@ func deviceFlowApp(t *testing.T) (*App, string, string) {
 		UserCode   string `json:"user_code"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if len(out.UserCode) != 6 {
+		t.Fatalf("user_code = %q (%d chars), want 6 hex chars", out.UserCode, len(out.UserCode))
+	}
 	return a, out.DeviceCode, out.UserCode
 }
 
@@ -160,6 +163,26 @@ func TestDeviceSessionIsRenewableAndScopedToUser(t *testing.T) {
 	a.Handler().ServeHTTP(w, usersReq)
 	if w.Code != http.StatusForbidden {
 		t.Errorf("renewed device token reached /api/users: status %d, want 403", w.Code)
+	}
+}
+
+func TestDeviceVerifyIsRateLimited(t *testing.T) {
+	a, _, _ := deviceFlowApp(t)
+	a.deviceVerifyLimit = newWindowLimiter(deviceVerifiesPerWindow, 5*time.Minute)
+
+	verify := func() int {
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, adminRequest(t, a, "POST", "/api/auth/device/verify",
+			"alice", "pw", `{"user_code":"ZZZZZZ"}`))
+		return w.Code
+	}
+	for i := 0; i < deviceVerifiesPerWindow; i++ {
+		if c := verify(); c != http.StatusOK {
+			t.Fatalf("attempt %d = %d, want 200 under the cap", i, c)
+		}
+	}
+	if c := verify(); c != http.StatusTooManyRequests {
+		t.Fatalf("over the cap = %d, want 429", c)
 	}
 }
 

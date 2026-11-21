@@ -307,18 +307,17 @@ func (a *App) handleCreateDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	a.cleanupExpiredDevices()
 	deviceCode := auth.TokenURLSafe(16)
-	// 4 bytes = 8 hex chars = 32 bits of entropy. The verify path is
-	// authenticated and codes expire in 300s, but 3 bytes (24 bits) was thin for
-	// a user-facing pairing code; 4 keeps it short to compare while removing any
-	// realistic guessing margin. Re-draw on the (unlikely) collision with a
-	// live code, so a verify can never match two devices.
-	userCode := strings.ToUpper(auth.TokenHex(4))
+	// 3 bytes = 6 hex chars = 24 bits. Pairing codes expire in 300s and
+	// device/verify is rate-limited per user and client IP, so the shorter,
+	// easier-to-read code is safe: guessing it within the window is not
+	// practical at the allowed attempt rate.
+	userCode := strings.ToUpper(auth.TokenHex(3))
 	for i := 0; i < 5; i++ {
 		var n int
 		if err := a.db.QueryRow("SELECT COUNT(*) FROM device_login WHERE user_code = ?", userCode).Scan(&n); err != nil || n == 0 {
 			break
 		}
-		userCode = strings.ToUpper(auth.TokenHex(4))
+		userCode = strings.ToUpper(auth.TokenHex(3))
 	}
 	expiresAt := time.Now().Unix() + 300
 	name := cleanDeviceName(r.URL.Query().Get("device_name"))
@@ -446,9 +445,25 @@ type verifyDeviceRequest struct {
 	UserCode string `json:"user_code"`
 }
 
+func deviceVerifyThrottled(w http.ResponseWriter, wait time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+	httpError(w, http.StatusTooManyRequests, "Too many pairing attempts; try again later")
+}
+
 func (a *App) handleVerifyDevice(w http.ResponseWriter, r *http.Request) {
 	user := a.requireHuman(w, r)
 	if user == nil {
+		return
+	}
+	// A pairing code is short enough to type, so the defence against guessing
+	// is the attempt rate, not the code length. Cap both the authenticated
+	// account and the client IP; rotating IPs does not bypass the user bucket.
+	if ok, wait := a.deviceVerifyLimit.allow("user:" + user.Username); !ok {
+		deviceVerifyThrottled(w, wait)
+		return
+	}
+	if ok, wait := a.deviceVerifyLimit.allow("ip:" + a.proxyTrust.clientIP(r)); !ok {
+		deviceVerifyThrottled(w, wait)
 		return
 	}
 	var req verifyDeviceRequest

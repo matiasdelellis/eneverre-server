@@ -151,6 +151,9 @@ type App struct {
 	// deviceCreateLimit caps unauthenticated pairing-code creation per
 	// client IP (GET /api/auth/device).
 	deviceCreateLimit *windowLimiter
+	// deviceVerifyLimit caps pairing-code guesses per authenticated user and
+	// client IP (POST /api/auth/device/verify).
+	deviceVerifyLimit *windowLimiter
 
 	privacyOpsMu sync.Mutex
 	privacyOps   map[string]*sync.Mutex
@@ -252,6 +255,7 @@ func New(cfg *config.Config, db *sql.DB, camStore *camera.Store, schedStore *sch
 		secLog:             newSecLogger(cfg.AuthSecurityLog()),
 		authThrottle:       newAuthThrottle(),
 		deviceCreateLimit:  newWindowLimiter(deviceCreatesPerWindow, 5*time.Minute),
+		deviceVerifyLimit:  newWindowLimiter(deviceVerifiesPerWindow, 5*time.Minute),
 		proxyTrust:         newProxyTrust(cfg.TrustedProxies()),
 		privacy:            make(map[string]bool),
 		heartbeats:         make(map[string]heartbeatInfo),
