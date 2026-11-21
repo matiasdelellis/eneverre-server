@@ -154,6 +154,8 @@ type App struct {
 	// deviceVerifyLimit caps pairing-code guesses per authenticated user and
 	// client IP (POST /api/auth/device/verify).
 	deviceVerifyLimit *windowLimiter
+	// crashReportLimit caps unauthenticated diagnostic uploads per client IP.
+	crashReportLimit *windowLimiter
 
 	privacyOpsMu sync.Mutex
 	privacyOps   map[string]*sync.Mutex
@@ -256,6 +258,7 @@ func New(cfg *config.Config, db *sql.DB, camStore *camera.Store, schedStore *sch
 		authThrottle:       newAuthThrottle(),
 		deviceCreateLimit:  newWindowLimiter(deviceCreatesPerWindow, 5*time.Minute),
 		deviceVerifyLimit:  newWindowLimiter(deviceVerifiesPerWindow, 5*time.Minute),
+		crashReportLimit:   newWindowLimiter(crashReportsPerWin, crashReportWindow),
 		proxyTrust:         newProxyTrust(cfg.TrustedProxies()),
 		privacy:            make(map[string]bool),
 		heartbeats:         make(map[string]heartbeatInfo),
@@ -764,6 +767,10 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/device", a.handleCreateDevice)
 	mux.HandleFunc("GET /api/auth/device/{device_code}", a.handleCheckDevice)
 	mux.HandleFunc("POST /api/auth/device/verify", a.handleVerifyDevice)
+
+	// unauthenticated, unlisted crash reports (see handlers_crash.go)
+	mux.HandleFunc("POST /api/crash", a.handleCrashReport)
+	mux.HandleFunc("GET /api/crash/{id}", a.handleCrashReportView)
 
 	// events (all under the singular /api/camera/{cam_id}/ prefix, consistent
 	// with the other per-camera endpoints)
