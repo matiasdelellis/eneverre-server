@@ -4,6 +4,87 @@ All notable changes to Eneverre are documented here. Versions follow
 [Semantic Versioning](https://semver.org/), and releases are cut by tagging
 (see [`doc/RELEASES.md`](doc/RELEASES.md)).
 
+## Unreleased
+
+### Build
+
+- The web UI source moved to `ui/`. Vite builds it into `go/static/`, which is
+  generated, gitignored and embedded into the Go binary; only
+  `go/static/.gitkeep` is tracked. `make build` builds the UI and the binary
+  (Node 20.19+ required), `make build-go` compiles Go only, and a bare
+  `go build` on a fresh clone serves a "UI not built" placeholder. Release CI
+  builds the UI once and reuses it across the platform matrix.
+- The login screen is now a Svelte component (`ui/src/Login.svelte`), mounted
+  by `ui/src/main.js` before the vanilla app shell boots. The i18n `lang`
+  value is a Svelte rune so the login labels and language picker update in
+  place.
+- The forced-password gate (`ui/src/ForcePassword.svelte`), the app-shell
+  skeleton (`ui/src/Shell.svelte`) and the user menu (`ui/src/UserMenu.svelte`)
+  are also Svelte now. The shell is static markup that preserves every ID the
+  vanilla views still wire up; the user-menu open state, account name, admin
+  actions, language choices and outside-click/Escape handling are reactive.
+- The Live/Playback tabs (`ui/src/ViewTabs.svelte`) and the theme button
+  (`ui/src/ThemeToggle.svelte`) are Svelte too; the tabs follow the view-mode
+  event and re-evaluate the role when the app is shown, and the theme button
+  listens for the existing theme-change event.
+- The sidebar is Svelte (`ui/src/Sidebar.svelte`) with reactive state in
+  `ui/js/views/sidebar.svelte.js`. Location groups, thumbnails, privacy and
+  disabled badges, status dots, active highlighting and drag-to-reorder are
+  reactive; `sidebar.js` still owns fetching, the thumbnail cache/refresh
+  timer, the status bridge and the click/filter API.
+- The server-status panel is Svelte too (`ui/src/StatusBody.svelte` +
+  `StatusDot.svelte`), with the low-disk banner in `src/DiskAlert.svelte` and
+  `statusState`/`diskAlertState` in `ui/js/views/status.svelte.js`. `status.js`
+  keeps the fetch/poll timers and overlay enter/exit.
+- The Users/account panel is Svelte (`ui/src/UsersView.svelte`) with
+  `usersState` in `ui/js/views/users.svelte.js`. The admin table, role
+  selection, account name, active/expired sessions and session revoke are
+  reactive; `users.js` keeps the API actions, confirm/prompt dialogs, the two
+  legacy form modals and overlay enter/exit.
+- The Cameras list is Svelte (`ui/src/CamerasView.svelte`) with
+  `camerasState` in `ui/js/views/cameras.svelte.js`; the topbar, status, rows,
+  capability summary, disabled badge and edit/delete actions are reactive.
+  The five-step create/edit wizard is also Svelte
+  (`ui/src/CameraWizard.svelte`): steps, validation, sink locks, probe
+  prefills, review and submit; `cameras.js` keeps the list fetch, API actions
+  and `saveCamera()`.
+- The device-authorization screen (`ui/src/DeviceAuthView.svelte`) and the
+  schedules manager (`ui/src/SchedulesModal.svelte`) are Svelte too, with
+  `deviceAuthState`/`schedulesState`; their controllers keep the countdown,
+  API verification, schedule CRUD, dialogs and the wizard dropdown helper.
+  The web UI now accepts the current six-character pairing codes (and the old
+  eight-character form).
+- The help overlay (`ui/src/HelpOverlay.svelte`) and the Android upgrade
+  banner (`ui/src/UpgradePrompt.svelte`) are Svelte; `help.js` keeps the
+  `?`/`f` shortcuts and `upgrade-prompt.js` keeps the UA detection/manifest
+  fetch.
+- The camera live-settings dialog is Svelte (`ui/src/SettingsModal.svelte`)
+  with `settingsState`; `camera-settings.js` keeps capability gating, API
+  calls and modal lifecycle.
+- The live wall is Svelte: `ui/src/WallView.svelte` renders the full-area
+  states and `ui/src/WallTile.svelte` the tile frame/controls, while `wall.js`
+  keeps the media lifecycle (MSE/HLS, thumbnails, audio, clips) in a stable
+  `.wall-media` slot. The playback path uses the same rendered tiles.
+- The playback transport bar is `ui/src/PlaybackBar.svelte`, driven by
+  `playbackBarState`; `playback.js` keeps the timeline, HLS/VOD, scrubbing and
+  speed logic, and only writes the play/pause and speed state.
+- The camera wizard and recording-schedules dialogs now render their own
+  modal wrapper, focus trap and backdrop in Svelte; `cameras.js` and
+  `schedules.js` keep only the state/API/validation lifecycle.
+- The PTZ dialog is Svelte (`ui/src/PtzOverlay.svelte` +
+  `ui/src/PtzPanel.svelte`) with `ptzState`; `ptz.js` keeps drag/position
+  persistence, the privacy API and keyboard PTZ. The topbar talk, settings
+  and privacy buttons now render reactively in `Shell.svelte` from
+  `talkState`/`settingsState`/`ptzState`, while `talk.js` keeps the mic and
+  session state machine and the per-tile trigger.
+- The confirm/prompt/alert dialogs are Svelte (`ui/src/DialogHost.svelte`)
+  with `dialogState`; `dialog.js` keeps the promise API used by every caller.
+- The Users New-user and Change-password modals moved into
+  `ui/src/UsersView.svelte`; `users.js` no longer manipulates their forms. The
+  toast host is `ui/src/Toaster.svelte` with `toasts` in
+  `ui/js/ui/toast.svelte.js`; `toast.js` is a thin wrapper for call sites. The
+  remaining views still use the vanilla modules.
+
 ## 1.1.0 — 2026-10-23
 
 This one is mostly about **credentials**. Every reusable password in a URL is

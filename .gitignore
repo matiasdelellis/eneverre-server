@@ -5,6 +5,13 @@ go/eneverre
 go/eneverre.exe
 /dist
 
+# Web UI build output. The source lives in ui/; `make ui` (or `make build`)
+# regenerates this directory. Only the empty embed placeholder is tracked:
+# //go:embed all:static needs at least one file at compile time.
+/go/static/*
+!/go/static/.gitkeep
+/ui/node_modules/
+
 # Runtime data (config, sqlite databases, generated cache)
 data/
 data-*/

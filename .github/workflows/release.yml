@@ -39,9 +39,39 @@ jobs:
       - name: go vet
         run: go -C go vet ./...
 
+  ui:
+    name: ui
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: npm ci
+        working-directory: ui
+        run: npm ci
+
+      - name: build
+        working-directory: ui
+        run: npm run build
+
+      - name: upload web UI
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-static
+          path: go/static
+          if-no-files-found: error
+
   build:
     name: build ${{ matrix.target }}
-    needs: test
+    needs: [test, ui]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -66,6 +96,15 @@ jobs:
           cache: true
           cache-dependency-path: go/go.sum
 
+      - name: Download web UI
+        uses: actions/download-artifact@v4
+        with:
+          name: ui-static
+          path: go/static
+
+      - name: Verify web UI
+        run: test -f go/static/index.html
+
       - name: Resolve version
         id: version
         run: |
@@ -83,6 +122,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
           VERSION: ${{ steps.version.outputs.value }}
+          UI_BUILT: "1"
         run: make dist-tar dist-checksums
 
       - name: Upload artifacts to release

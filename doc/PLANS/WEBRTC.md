@@ -8,7 +8,7 @@ decision record: it is the analysis that would otherwise be redone from
 scratch, and it names the conditions under which the answer changes.
 
 Scope: the **browser** live path (`go/internal/media/live` +
-`go/static/js/views/mse.js`) and, additively, the **browser** leg of
+`ui/js/views/mse.js`) and, additively, the **browser** leg of
 push-to-talk. Recording, the segment index, HLS VOD, the RTSP relay and
 the Android/TV clients are out of scope and unaffected.
 
@@ -157,7 +157,7 @@ Details that are already solved or need deciding:
 
 ## Where it plugs in — client
 
-New `go/static/js/views/webrtc.js`, roughly 200 lines against `mse.js`'s
+New `ui/js/views/webrtc.js`, roughly 200 lines against `mse.js`'s
 303, because the hard parts become the browser's job. It reuses the
 existing UI machinery verbatim: `ensureTileBuffering`, `setCamStatus`
 connecting/online/offline, the reconnect backoff and Retry button, and

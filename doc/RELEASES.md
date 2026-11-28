@@ -10,9 +10,11 @@ git push origin v0.2.0
 ```
 
 The [`.github/workflows/release.yml`](../.github/workflows/release.yml) job
-runs the test suite and a per-platform build matrix in parallel, then
-publishes a GitHub release tagged `v0.2.0` with one tarball per supported
-platform and a sha256 sum for each.
+builds the web UI once, then runs the test suite and a per-platform build
+matrix in parallel, and publishes a GitHub release tagged `v0.2.0` with one
+tarball per supported platform and a sha256 sum for each. The UI build is
+uploaded as an artifact and downloaded into `go/static` by each matrix job, so
+Node does not need to run for every target.
 
 The `version` string baked into the binary is the tag itself (via
 `git describe --tags --always --dirty` in the `Makefile`). A pre-release
@@ -152,12 +154,16 @@ sudo bash install.sh --uninstall
 
 ## Local reproduction
 
-The same pipeline is driven by the `Makefile`. The release job is
-`make release`; the per-target helper is `make dist-tar dist-checksums
-GOOS=<os> GOARCH=<arch> VERSION=<tag>`:
+The same pipeline is driven by the `Makefile`. `make release` builds the UI
+once and then every target; a single-target helper is `make dist-tar
+dist-checksums GOOS=<os> GOARCH=<arch> VERSION=<tag>` (it builds the UI too,
+unless `UI_BUILT=1` says it was already built):
 
 ```bash
 go -C go test ./...
 make dist-tar dist-checksums GOOS=linux GOARCH=amd64 VERSION=v0.2.0
 ls -lh dist/  # eneverre-v0.2.0-linux-amd64.tar.gz + .sha256
 ```
+
+Node 20.19+ is required for the UI build. In CI, the `ui` job builds it once
+and the build matrix passes `UI_BUILT=1` after downloading the artifact.

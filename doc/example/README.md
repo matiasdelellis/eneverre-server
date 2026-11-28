@@ -463,7 +463,7 @@ flag of its own:
 | `ENEVERRE_CAMERAS_DIR` | `--cameras-dir` | seed directory; may be absent |
 | `ENEVERRE_DB_PATH` | `--db` | created if it doesn't exist |
 | `ENEVERRE_LOG_LEVEL` | `--log-level` | beats `[server] log_level` |
-| `ENEVERRE_STATIC_DIR` | — | serve the web UI from this directory instead of the embedded copy — development only (env-only, no flag) |
+| `ENEVERRE_STATIC_DIR` | — | serve the web UI from this directory instead of the embedded copy — development only (env-only, no flag). Point it at `go/static` after `make ui`, or use `npm run dev` in `ui/` for HMR. |
 | `ENEVERRE_LOG_FILE` | — | **Windows only**, and only under the Service Control Manager (no console): append logs to this file. Set by the installer; ignored elsewhere. See [`WINDOWS.md`](../WINDOWS.md) |
 | `ENEVERRE_ADMIN_USER` / `ENEVERRE_ADMIN_PASS` | — | seed the first admin; only used while the users table is empty |
 | `ENEVERRE_ACCESS_TOKEN_TTL_HOURS` | `--access-token-ttl-hours` | |

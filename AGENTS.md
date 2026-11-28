@@ -26,8 +26,9 @@ Stack: **Go** (single static binary). HTTP via the stdlib `net/http`
 `ServeMux` (method+pattern routing). SQLite via pure-Go `modernc.org/sqlite`
 (no CGO). Passwords use Werkzeug-compatible hashing (`scrypt`/`pbkdf2`) so an
 existing `data/eneverre.db` keeps working. INI parsing via `gopkg.in/ini.v1`.
-The web UI is vanilla JS, embedded with `go:embed`. The embedded media engine
-adds `gortsplib` (RTSP client) + `mediacommon` (fMP4) + `pion/*` (RTP/SDP).
+The web UI is ES-module JS bundled by Vite and embedded with `go:embed`. The
+embedded media engine adds `gortsplib` (RTSP client) + `mediacommon` (fMP4) +
+`pion/*` (RTP/SDP).
 
 ## Project documentation
 - [`README.md`](README.md) — user-facing intro, quick start, install recipe.
@@ -124,18 +125,48 @@ All code lives under `go/` (module `eneverre`).
   the SCM and turns a `Stop`/shutdown control into the same graceful
   drain as `Ctrl+C`, so no NSSM/WinSW wrapper is needed.
 - `go/embed.go` — `//go:embed all:static` of the web UI.
-- `go/static/` — the vanilla-JS frontend (no build step). `index.html`,
-  `style.css`, `timeline.js`, vendored `hls.min.js`, and `app.js` — the entry
-  module that imports and boots the ES modules under `go/static/js/`. Those are
-  split into `js/api.js` (fetch wrapper + token), `js/state.js`,
-  `js/i18n.js` + `js/i18n/{en,es}.js` (string catalogs; the UI ships English
-  and Spanish), `js/util/*` (dom, format, storage, focus-trap, talk-client),
-  `js/ui/*` (theme, password reveal, user menu, dialog, toast, help,
-  buffering, cam-status, **icons** — see below) and `js/views/*` — one module
+- `go/static/` — generated Vite output, gitignored; only `.gitkeep` is tracked.
+- `ui/` — the web frontend source. `index.html`, `style.css`, `timeline.js`,
+  `app.js` (the vanilla shell entry), `src/main.js` (Vite entry),
+  `src/Login.svelte`, `src/ForcePassword.svelte`, `src/Shell.svelte`,
+  `src/Sidebar.svelte`, `src/UserMenu.svelte`, `src/ViewTabs.svelte`,
+  `src/ThemeToggle.svelte`, `src/StatusBody.svelte`/`src/StatusDot.svelte`,
+  `src/DiskAlert.svelte`, `src/UsersView.svelte`, `src/CamerasView.svelte`,
+  `src/DeviceAuthView.svelte`, `src/SchedulesModal.svelte`,
+  `src/CameraWizard.svelte`, `src/HelpOverlay.svelte`,
+  `src/UpgradePrompt.svelte`, `src/SettingsModal.svelte`, `src/Toaster.svelte`,
+  `src/DialogHost.svelte`, `src/PtzOverlay.svelte`,
+  `src/PtzPanel.svelte`, `src/PlaybackBar.svelte`, `src/WallView.svelte` and
+  `src/WallTile.svelte` (the migrated auth screens, shell, topbar, status,
+  users, cameras, device-auth, schedules, camera-wizard, help, upgrade,
+  settings, PTZ, wall, playback transport, toast and dialog panels); the rest
+  is the ES modules
+  under `ui/js/`; `public/` holds
+  `boot.js`, vendored `hls.min.js`, the logo and images. The
+  sidebar/status/users/cameras/device-auth/schedules controllers are
+  `ui/js/views/sidebar.js`, `status.js`, `users.js`, `cameras.js`,
+  `device-auth.js` and `schedules.js` with reactive state in their `.svelte.js`
+  modules; the modules are
+  split into `ui/js/api.js` (fetch wrapper + token), `ui/js/state.js`,
+  `ui/js/i18n.js`/`i18n.svelte.js` + `ui/js/i18n/{en,es}.js` (string
+  catalogs; the UI ships English and Spanish), `ui/js/util/*` (dom, format,
+  storage, focus-trap, talk-client),
+  `ui/js/ui/*` (theme, password reveal, dialog, toast, help, buffering,
+  cam-status, **icons** — see below; the user menu lives in
+  `src/UserMenu.svelte` with a small store bridge in `ui/js/ui/user-menu.js`)
+  and `ui/js/views/*` — one module
   per screen: login, force-password, device-auth, app-shell, sidebar, wall,
   cameras, ptz, talk, playback, mse, schedules, status, users,
-  upgrade-prompt. The browser resolves the imports directly (no build step).
-  This is the canonical copy; edit here.
+  upgrade-prompt. Vite bundles this into `go/static/` (`make ui`, or `make
+  build`), which is generated and gitignored; only `go/static/.gitkeep` is
+  tracked so `//go:embed` always matches. A plain `go build` on a fresh clone
+  serves a "UI not built" placeholder until `make ui` runs. `src/main.js`
+  mounts the Svelte login, force-password screen and shell skeleton before
+  importing `app.js`, so `showLogin()`/`showForcePasswordChange()` find their
+  forms and dispatch the events the components listen for. The shell is
+  static markup for now: it preserves every ID the vanilla views use, which
+  keeps this step low-risk while the behavior is migrated later. This `ui/`
+  tree is the canonical source; edit here, not `go/static/`.
 - `go/internal/config` — INI loading and path resolution. Searches
   `/etc/eneverre/...` then `./data/...`; env overrides
   `ENEVERRE_CONFIG_PATH` / `ENEVERRE_CAMERAS_DIR` / `ENEVERRE_DB_PATH`. Keys are
@@ -408,7 +439,10 @@ All code lives under `go/` (module `eneverre`).
   `Cache-Control`).
 
 ## Run / verify
-- Build: `go -C go build -o ../eneverre .` → one static binary.
+- Build: `make build` (Node 20.19+ for the Vite web UI) → one static binary.
+  `make build-go` compiles Go only, embedding the current `go/static/` build
+  (or the "UI not built" placeholder on a fresh clone). `make ui` builds only
+  the frontend.
 - Run: `./eneverre` (listens on `[server] host`/`port`, default `0.0.0.0:8080`).
 - Test/vet: `go -C go test ./...`, `go -C go vet ./...`.
 - Manual smoke (from the project root, after
@@ -637,9 +671,10 @@ see request query strings and the more verbose media-engine traces
   server sends one text `{"status":"ready"}` (so the UI switches
   connecting→talking) and thereafter pings every 25s (drops the session if no
   pong/audio within 60s, reclaiming the slot from dead clients). The browser
-  client is `static/js/util/talk-client.js`, wired to a hold-to-talk button
-  (pointer-capture, no leaked listeners) in the PTZ/control modal
-  (`static/js/views/ptz.js`). Note: WebSocket over HTTP/3 fails behind Caddy —
+  client is `ui/js/util/talk-client.js`, wired to the topbar arm button
+  (rendered by `Shell.svelte` from `talkState`) and a per-tile trigger
+  (pointer-capture, no leaked listeners) managed by `ui/js/views/talk.js`.
+  Note: WebSocket over HTTP/3 fails behind Caddy —
   restrict it to `protocols h1 h2` (documented in `doc/example/Caddyfile` and
   `doc/TALK.md#deployment-gotcha-websocket-over-http3`).
 
@@ -704,11 +739,49 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
    — later INI edits are ignored.
 
 ## Frontend notes
-- Single static page in `go/static/`, embedded in the binary. No build step.
+- The UI source is `ui/`, bundled by Vite into `go/static/` (generated,
+  gitignored) and embedded in the binary. `make build` builds both; `make ui`
+  builds only the frontend. `npm run dev` in `ui/` serves it with HMR and
+  proxies `/api` (including the talk WebSocket and MSE/HLS) to a server on
+  `localhost:8080`. Svelte owns the login, forced-password screen, shell
+  skeleton, sidebar, topbar (user menu, Live/Playback tabs, theme button),
+  server-status, Users/account, Cameras, device-authorization, schedules and
+  camera-wizard panels; the remaining views are still the vanilla ES modules,
+  migrated screen by screen. `Sidebar.svelte` renders `sidebarState`;
+  `sidebar.js` keeps the fetch, thumbnail cache/refresh timer, status bridge
+  and click API. `StatusBody.svelte` renders `statusState`; `status.js` keeps
+  the fetch/poll lifecycle and overlay enter/exit. `UsersView.svelte` renders
+  `usersState` and its Svelte New-user/change-password modals; `users.js` keeps
+  the API actions, prompt/confirm dialogs and overlay enter/exit.
+  `CamerasView.svelte`
+  renders `camerasState`; `cameras.js` keeps the list fetch, API actions and
+  wizard open/close. `CameraWizard.svelte` owns the five-step form/probe/review
+  state and its modal wrapper/focus trap/backdrop; `saveCamera()` remains in
+  `cameras.js`. `DeviceAuthView.svelte`
+  renders `deviceAuthState`; `device-auth.js` keeps the countdown/API/overlay
+  lifecycle. `SchedulesModal.svelte` renders `schedulesState` (including its
+  modal open state); `schedules.js` keeps the list/API/dialog lifecycle and
+  `populateScheduleSelect`.
+  `HelpOverlay.svelte` renders `helpState`; `help.js` keeps the shortcut keys
+  and fullscreen action. `UpgradePrompt.svelte` renders `upgradeState`;
+  `upgrade-prompt.js` keeps the Android UA detection and manifest fetch.
+  `SettingsModal.svelte` renders `settingsState`; `camera-settings.js` keeps
+  the capability gating, API calls and modal lifecycle. `PtzOverlay.svelte` /
+  `PtzPanel.svelte` render `ptzState`; `ptz.js` keeps the state transitions,
+  drag/position persistence, privacy API and keyboard PTZ. The topbar
+  talk/settings/privacy buttons are reactive in `Shell.svelte` (fed by
+  `talkState`, `settingsState` and `ptzState`); `talk.js` keeps the mic and
+  session state machine plus the per-tile trigger in the rendered wall.
+  `Toaster.svelte` renders `toasts`; `toast.js` is the compatibility wrapper.
+  `DialogHost.svelte` renders `dialogState`; `dialog.js` keeps the unchanged
+  promise API (`alertModal`/`confirmModal`/`promptModal`).
+- Only `go/static/.gitkeep` is tracked: `go:embed` cannot match an empty
+  directory. A binary built without `make ui` serves a "UI not built" page
+  instead of the app.
 - `ENEVERRE_STATIC_DIR=go/static` takes precedence over the embedded copy —
-  handy for live edits without rebuilding. It is the only override; there is
-  no cwd-relative autodetection, so a released binary always serves the assets
-  embedded in it.
+  handy for live edits without rebuilding after `make ui` (or point it at any
+  built directory). It is the only override; there is no cwd-relative
+  autodetection, so a released binary always serves the assets embedded in it.
 - The Bearer token lives in `localStorage`.
 - **Security headers:** the Go handler sets CSP (`script-src 'self'`, no
   inline scripts — the early boot shims live in `/boot.js`), `X-Frame-Options:
@@ -716,7 +789,7 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   `X-Content-Type-Options: nosniff`, a microphone-only Permissions-Policy and
   HSTS when the request is HTTPS. API responses are sent with
   `Cache-Control: no-store` (the published APK download is the exception).
-- **Forced password change** (`js/views/force-password.js`): when the stored
+- **Forced password change** (`ui/js/views/force-password.js`): when the stored
   user carries `must_change_password`, the app is gated behind a mandatory
   change-password screen (no cancel). `login.js` routes to it after a flagged
   login (prefilling the just-typed current password), and `app-shell.js`
@@ -725,18 +798,24 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   user, then `showApp()` proceeds. `apiFetch` also watches for
   `403 {"code":"password_change_required"}` and routes to this screen when an
   admin flags the account mid-session.
-- **Live view** (`js/views/wall.js` + `js/views/mse.js`): the wall plays
+- **Live view** (`ui/src/WallView.svelte` + `ui/src/WallTile.svelte`,
+  controllers in `ui/js/views/wall.js` + `ui/js/views/mse.js`): the wall plays
   `camera.live_mse` (the embedded engine's MSE feed at
   `/api/camera/{id}/live/stream`, ~1-2s latency). There is no live fallback
   anymore — the old `camera.hls` path went away with the external streamer,
   so a camera without `live_mse` (own `mse = false`, global `[media] mse =
   false`, or an unsupported codec) renders a "no live stream" placeholder,
   and a camera in privacy renders its own placeholder rather than hammering
-  a dead endpoint. hls.js is still vendored, but only for VOD playback.
-- **PTZ** (`js/views/ptz.js`): all pan/tilt is in degrees (`STEP_DEG = 10` per
+  a dead endpoint. WallView renders the full-area states and tiles; wall.js
+  keeps the media lifecycle (MSE/HLS attachment, thumbnails, audio, clips) and
+  installs the `<video>` plus its loading/error/gap messages in a stable
+  `.wall-media` slot inside each Svelte tile. hls.js is still vendored, but
+  only for VOD playback.
+- **PTZ** (`ui/src/PtzOverlay.svelte` + `ui/src/PtzPanel.svelte`, controller in
+  `ui/js/views/ptz.js`): all pan/tilt is in degrees (`STEP_DEG = 10` per
   arrow tap), matching the server's degrees-only API — no firmware step
   values ever reach the client. Double-clicking a live wall tile for a
-  PTZ-capable camera (`js/views/wall.js`) centers the view on the clicked
+  PTZ-capable camera (`ui/js/views/wall.js`) centers the view on the clicked
   point: `videoClickToPanTilt` maps the click's viewport coordinates to a
   relative pan/tilt using the camera's lens FOV (`cam.ptz.fov_h`/`fov_v`,
   server-supplied) and the `<video>`'s actual displayed rect (accounting for
@@ -746,13 +825,13 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   dblclick) can cancel it before the zoom fires. The zoom is one-way — only
   Escape walks the filter back out (camera → its location → all), so a click
   never has a history-dependent destination.
-- **Roles & camera ACL** (`js/util/role.js`, `js/views/users.js`): the user
+- **Roles & camera ACL** (`ui/js/util/role.js`, `ui/js/views/users.js`): the user
   table's role select offers `admin`, `user`, `viewer` and `monitor`; the
   "Cameras" action edits the ACL through
   `GET/PUT /api/users/{username}/cameras`. `role.js` mirrors the server's
   capability matrix so the UI hides playback for `viewer`, and PTZ/privacy/
   talk for `viewer`/`monitor`; the server still enforces every request.
-- **Admin status view** (`js/views/status.js`): a `GET /api/status` overlay
+- **Admin status view** (`ui/js/views/status.js`): a `GET /api/status` overlay
   (version, uptime, per-camera connected/recording/privacy, totals, and —
   when recording is enabled — storage headroom) plus a persistent low-disk
   banner that polls the same endpoint every 30s and shows/hides based on
@@ -761,7 +840,7 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   this snapshot — they live on the per-camera GET /api/camera/{id}/settings
   (see the camera-settings dialog note). Admin-only; the overlay itself
   auto-refreshes every 10s while open.
-- **Camera settings dialog** (`js/views/camera-settings.js`): the topbar
+- **Camera settings dialog** (`ui/js/views/camera-settings.js`): the topbar
   "sliders" button (next to talk/privacy) opens the live-settings dialog for
   the camera selected in live view — a day/night mode selector (Auto / Day /
   Night / Manual — manual disables auto while keeping the sensor's current
@@ -776,7 +855,7 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   client-side (`uiMode`) because the heartbeat can't tell manual apart from
   a fixed mode. It closes on backdrop click, the close button, or when the
   selection changes away from a settings-capable camera.
-- **HLS VOD playback** (`js/views/playback.js`): the timeline plays
+- **HLS VOD playback** (`ui/js/views/playback.js`): the timeline plays
   `/api/camera/{id}/recordings/hls/playlist.m3u8` via hls.js
   (CMAF; `EXT-X-DISCONTINUITY` at coverage gaps), one instance per camera
   tile. The cursor advances from wall-clock — scaled by the selected
@@ -788,8 +867,9 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   cursor sits inside a coverage gap; the tile's HLS instance is
   reinitialized at the cursor's current wall-clock when it exits the gap.
   Scrubbing resets everything. The play/pause control is painted only by
-  `setPlayButtonState`, from `vodPaused` (never from a tile's
-  `video.paused` — a tile paused inside a gap would misreport the state).
+  `setPlayButtonState`, which writes `playbackBarState.paused` for
+  `PlaybackBar.svelte` from `vodPaused` (never from a tile's `video.paused` —
+  a tile paused inside a gap would misreport the state).
   Auth: every playlist/init/segment request needs the Bearer
   token (use hls.js `xhrSetup`). Audio: the tile's mute button works in
   playback too — the choice lives on the tile (`data-audio`, read by
@@ -799,14 +879,14 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   "now", and that connection used to keep running under the recording.
 - The playback timeline (`timeline.js`) draws recordings as the background
   bar and motion events from `GET /api/camera/{id}/events` as red Major1
-  markers (`fetchEvents` in `js/views/playback.js`). Clicking a marker seeks
+  markers (`fetchEvents` in `ui/js/views/playback.js`). Clicking a marker seeks
   playback to the event's start. A segment whose video covers only part of
   it (`video_start`/`video_duration` from `recordings/list`) is split into
   records by `segmentRecords`, the audio-only spans (over 5s) painted amber
   (`colorRectAudioOnly`, a theme-aware option name the timeline resolves at
   draw time); absent fields mean unknown and draw the segment as before. Both are fetched per camera for the last
   24h when the timeline is built.
-- **Auto-update prompt** (`js/views/upgrade-prompt.js`): on boot, the page
+- **Auto-update prompt** (`ui/js/views/upgrade-prompt.js`): on boot, the page
   sniffs `navigator.userAgent` for an Android device (TV vs phone/tablet).
   On Android it GETs `/api/app/{tv,phone}/update` (anonymous) and, on 200,
   shows a small dismissible bottom banner with a "Download" link to the
@@ -818,16 +898,19 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   (with Android in the UA), `SmartTV`, `BRAVIA` and `; CrKey`; anything
   else matching `Android` is treated as a phone/tablet. iOS, desktop and
   non-Android TVs are not detected.
-- **i18n** (`js/i18n.js` + `js/i18n/{en,es}.js`): flat `key -> string`
-  dictionaries, one module per language, imported statically so everything
-  resolves at load and `applyI18n()` can run synchronously at boot. Two ways
+- **i18n** (`ui/js/i18n.js` + `ui/js/i18n.svelte.js` + `ui/js/i18n/{en,es}.js`):
+  flat `key -> string` dictionaries, one module per language, imported
+  statically so everything resolves at load and `applyI18n()` can run
+  synchronously at boot. The implementation is `i18n.svelte.js` because `lang`
+  is a `$state` rune; `i18n.js` re-exports it so the vanilla modules keep
+  their old import path. Two ways
   to reach a string: `t("key", vars)` from JS (`{name}`-style holes filled
   from `vars`), or a `data-i18n*` attribute in `index.html` —
   `data-i18n` (textContent), `-html`, `-placeholder`, `-title`,
   `-aria-label`. A missing key falls back to English and then to the key
   itself, so a gap shows up as visible mojibake rather than a blank label.
-  **Adding a string means adding the key to every `js/i18n/*.js`** — there is
-  no build step to catch a missing one. `setLang()` persists the choice
+  **Adding a string means adding the key to every `ui/js/i18n/*.js`** — the
+  build does not check key coverage. `setLang()` persists the choice
   (`util/storage.js` `LANG_KEY`) and re-runs the static pass in place;
   dynamic views pick it up on their next render, so a view that caches
   rendered text must re-read `t()` rather than hold the string.
@@ -835,7 +918,7 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   (`index.html` can only ship the static `en`, so an auto-detected or
   restored `es` would otherwise be announced as English) and on every
   switch.
-- **Icons** (`js/ui/icons.js`): a small set of inline Lucide/Feather-style
+- **Icons** (`ui/js/ui/icons.js`): a small set of inline Lucide/Feather-style
   SVG icons (24×24, 2px stroke, `currentColor` for theming). `icon(name)`
   returns an SVG string — drop it into a template literal or assign with
   `el.innerHTML = icon("mic")` to swap a glyph. Static buttons in

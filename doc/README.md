@@ -30,14 +30,18 @@ See [`WINDOWS.md`](WINDOWS.md) for Windows-service details, and
 
 ### Building from source
 
-Build it yourself with a recent Go toolchain (1.22+):
+Build it yourself with a recent Go toolchain (1.22+) and Node 20.19+ (the web
+UI is a Vite build embedded into the binary):
 
 ```bash
 git clone https://github.com/matiasdelellis/eneverre-server
 cd eneverre-server
-go -C go build -o ./eneverre .
+make build     # builds ui/ with Vite, then the Go binary
 ./eneverre
 ```
+
+`make build-go` compiles Go only, using the last UI build (or a "UI not
+built" placeholder on a fresh clone). `make ui` rebuilds only the frontend.
 
 ## First run
 

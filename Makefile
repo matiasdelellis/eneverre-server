@@ -4,6 +4,8 @@ GO          := go
 BUILD_DIR   := $(CURDIR)/dist
 PKG_ROOT    := $(CURDIR)
 GO_PKG_DIR  := $(PKG_ROOT)/go
+UI_DIR      := $(CURDIR)/ui
+UI_NODE_STAMP := $(UI_DIR)/node_modules/.package-lock.json
 
 GOOS        ?= $(shell $(GO) env GOOS 2>/dev/null || echo linux)
 GOARCH      ?= $(shell $(GO) env GOARCH 2>/dev/null || echo amd64)
@@ -24,12 +26,36 @@ RELEASE_TARGETS := linux/amd64 linux/arm64 linux/arm \
                    darwin/amd64 darwin/arm64 \
                    windows/amd64 windows/arm64
 
-.PHONY: all build test vet tidy fmt clean dist release help
+.PHONY: all build build-go compile ui test vet tidy fmt clean dist release help
 
 all: build
 
-build:
+# Install the JS toolchain only when the manifest or lockfile changes.
+$(UI_NODE_STAMP): $(UI_DIR)/package.json $(UI_DIR)/package-lock.json
+	cd $(UI_DIR) && npm ci
+
+# Build the web UI into go/static. That directory is generated and ignored by
+# git; only the empty go/static/.gitkeep is tracked so //go:embed always has a
+# match. The Vite prebuild step cleans stale files but preserves it.
+ui: $(UI_NODE_STAMP)
+	cd $(UI_DIR) && npm run build
+
+compile:
 	CGO_ENABLED=$(CGO_ENABLED) $(GO) -C $(GO_PKG_DIR) build -trimpath -ldflags "$(LDFLAGS)" -o $(PKG_ROOT)/$(BINARY)$(EXE) .
+
+# A normal build ships the current web UI. Release CI builds the UI once, then
+# passes UI_BUILT=1 to every platform build so npm does not run per target.
+ifeq ($(UI_BUILT),1)
+BUILD_UI :=
+else
+BUILD_UI := ui
+endif
+
+build: $(BUILD_UI) compile
+
+# Go-only build: embeds whatever is in go/static (the last UI build, or the
+# "UI not built" placeholder on a fresh clone).
+build-go: compile
 
 test:
 	$(GO) -C $(GO_PKG_DIR) test ./...
@@ -45,7 +71,10 @@ fmt:
 
 clean:
 	rm -f $(PKG_ROOT)/$(BINARY) $(GO_PKG_DIR)/$(BINARY) $(PKG_ROOT)/$(BINARY).exe
-	rm -rf $(BUILD_DIR)
+	rm -rf $(BUILD_DIR) $(UI_DIR)/node_modules
+	rm -rf $(GO_PKG_DIR)/static
+	mkdir -p $(GO_PKG_DIR)/static
+	touch $(GO_PKG_DIR)/static/.gitkeep
 
 dist: dist-tar dist-checksums
 
@@ -76,14 +105,16 @@ dist-zip: build
 dist-checksums: dist-tar
 	cd $(BUILD_DIR) && sha256sum $(PKG_NAME).tar.gz > $(PKG_NAME).tar.gz.sha256
 
-release:
+release: ui
 	@$(foreach p,$(RELEASE_TARGETS), \
-		$(MAKE) dist-tar dist-checksums GOOS=$(word 1,$(subst /, ,$(p))) GOARCH=$(word 2,$(subst /, ,$(p))) VERSION=$(VERSION) || exit 1; )
+		$(MAKE) dist-tar dist-checksums GOOS=$(word 1,$(subst /, ,$(p))) GOARCH=$(word 2,$(subst /, ,$(p))) VERSION=$(VERSION) UI_BUILT=1 || exit 1; )
 
 help:
 	@echo "Targets:"
-	@echo "  all         - build the binary (default)"
-	@echo "  build       - compile a static binary to $(BINARY)"
+	@echo "  all         - build the UI and the binary (default)"
+	@echo "  build       - build the web UI, then compile to $(BINARY)"
+	@echo "  build-go    - compile only (embeds the current go/static build)"
+	@echo "  ui          - build the web UI into go/static (requires Node 20.19+)"
 	@echo "  test        - run go test"
 	@echo "  vet         - run go vet"
 	@echo "  fmt         - run go fmt"

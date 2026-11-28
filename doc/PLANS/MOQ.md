@@ -7,7 +7,7 @@ the question.
 
 The subject is **browser live** only — the `live` broadcaster
 (`go/internal/media/live/live.go`) and its client
-(`go/static/js/views/mse.js`). Recording, the RTSP relay and HLS VOD are
+(`ui/js/views/mse.js`). Recording, the RTSP relay and HLS VOD are
 out of scope: MoQ offers them nothing they don't already have.
 
 See [`doc/MEDIA.md`](../MEDIA.md) for the engine as it stands.
@@ -158,7 +158,7 @@ same pattern MoQ subscribers need.
 
 MoQ playback is not `<video>` + MSE. It is WebTransport +
 `VideoDecoder` + canvas + Web Audio + a hand-written jitter buffer and
-A/V sync, in a frontend with **no build step**. And `mse.js` is not 270
+A/V sync, in the buildless frontend we had at the time. And `mse.js` is not 270
 lines of boilerplate — it is 270 lines of hard-won behaviour that all
 has to be rebuilt:
 

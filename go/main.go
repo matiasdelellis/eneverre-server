@@ -213,7 +213,7 @@ func main() {
 	}
 	schedStore := schedule.NewStore(db)
 
-	// Strip the "static/" prefix so the embedded files are served from root.
+	// Strip the "static/" prefix so the generated UI files are served from root.
 	uiFS, err := fs.Sub(staticFiles, "static")
 	if err != nil {
 		fatal("embedded UI failed", "err", err)

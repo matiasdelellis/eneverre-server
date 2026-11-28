@@ -681,8 +681,8 @@ func (a *App) heartbeatLoop() {
 
 // resolveStaticDir returns the on-disk directory to serve the web UI from, or
 // "" to use the copy embedded at build time. ENEVERRE_STATIC_DIR is the only
-// way to select one: point it at go/static to iterate on the UI without
-// rebuilding. There is deliberately no cwd-relative autodetection — a released
+// way to select one: point it at go/static after `make ui` (or use `npm run
+// dev` in ui/ for HMR). There is deliberately no cwd-relative autodetection — a released
 // binary must serve exactly the assets embedded in it, no matter which
 // directory it happens to be started from.
 func resolveStaticDir() string {
@@ -814,6 +814,9 @@ func (a *App) Handler() http.Handler {
 		slog.Info("serving UI from disk", "dir", a.staticDir)
 		mux.Handle("/", http.FileServer(http.Dir(a.staticDir)))
 	case a.assets != nil:
+		if len(a.assets) == 0 {
+			slog.Warn("embedded UI is empty; run `make ui` before `go build` (serving a placeholder page)")
+		}
 		slog.Info("serving UI from embedded assets", "files", len(a.assets))
 		mux.HandleFunc("/", a.serveStatic)
 	default:

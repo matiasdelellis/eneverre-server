@@ -15,15 +15,24 @@ password hashes in the Werkzeug format (both `scrypt` and `pbkdf2`).
 
 ## Build & run
 
+The web UI (Svelte auth screens, shell, sidebar, topbar, status, users,
+cameras + wizard, device-auth, schedules, help, upgrade, settings, PTZ,
+wall, playback transport, toast and dialog panels, with the remaining vanilla views in `ui/js/`, built by Vite); `make build` builds it,
+writes it to
+`go/static/` and then compiles the binary with it embedded. Node 20.19+ is
+needed for that step. From the repository root:
+
 ```bash
-cd go
-go build -o eneverre .
-# run from the project root so ./data/* resolves as expected
-cd ..
-./go/eneverre
+make build     # UI + Go binary
+./eneverre     # run from the project root so ./data/* resolves as expected
 ```
 
-Run `./go/eneverre --help` for the full flag list (path flags override their
+`make build-go` compiles Go only, embedding whatever is currently in
+`go/static/` (the last `make ui`, or the "UI not built" placeholder on a fresh
+clone). A bare `go build` therefore works, but serves that placeholder until
+`make ui` runs.
+
+Run `./eneverre --help` for the full flag list (path flags override their
 `ENEVERRE_*` env vars, which override the defaults). Two operational flags worth
 calling out:
 
@@ -102,17 +111,22 @@ or a TLS tunnel (stunnel); the player still sees a local `rtsp://` URL, so no
 certificate is configured in VLC/GStreamer/ExoPlayer.
 
 The web UI is embedded into the binary (`go:embed`) from `go/static/`, so the
-single file runs standalone. Edit the UI there and rebuild. For live edits
-without a rebuild, point `ENEVERRE_STATIC_DIR` at a directory on disk
-(`ENEVERRE_STATIC_DIR=go/static ./eneverre`) — it takes precedence over the
-embedded copy and is served uncached, so changes show up on refresh. That env
-var is the only override: the server never picks up a static dir from the
-working directory, so a released binary always serves what was embedded in it.
+single file runs standalone. `go/static/` is generated: edit the source in
+`ui/` and run `make ui` (or `make build`). Only `go/static/.gitkeep` is
+tracked, because `go:embed` needs a match even before the first build.
+
+For live edits without rebuilding, point `ENEVERRE_STATIC_DIR` at a built
+directory on disk (`make ui && ENEVERRE_STATIC_DIR=go/static ./eneverre`) — it
+takes precedence over the embedded copy and is served uncached, so changes
+show up on refresh. For HMR, run `npm run dev` in `ui/`; it proxies `/api` to
+a server on `localhost:8080`. `ENEVERRE_STATIC_DIR` is the only static-dir
+override: the server never picks up a directory from the working directory, so
+a released binary always serves what was embedded in it.
 
 Embedded assets are served with a content-hash `ETag` and `Cache-Control:
 no-cache`, so repeat loads revalidate with `If-None-Match` and get a `304`
-instead of re-downloading (~550 KB of JS/CSS). Text assets are also served
-gzip-compressed when the client accepts it (e.g. `hls.min.js` 414 KB → ~125
+instead of re-downloading (~285 KB of JS/CSS/HTML). Text assets are also served
+gzip-compressed when the client accepts it (e.g. `hls.min.js` 610 KB → ~185
 KB, loaded on demand by the playback view). The ETag is content-based, so a redeploy with changed assets invalidates
 the cache automatically.
 
@@ -149,7 +163,7 @@ go vet ./...
 ```
 main.go                       flag parsing + server bootstrap
 lifecycle.go                  graceful shutdown: drain in-flight requests (10s), then cleanup
-embed.go                      go:embed of static/ (the web UI), with on-disk override
+embed.go                      go:embed of static/ (generated web UI), with on-disk override
 run_unix.go / run_windows.go  per-OS run loop: SIGINT/SIGTERM vs Service Control Manager,
                               and where log output goes (stderr vs ENEVERRE_LOG_FILE)
 internal/config               INI loading + path resolution
@@ -194,7 +208,8 @@ internal/server               HTTP routes + handlers
   seclog.go                   auth-failure security log (fail2ban/CrowdSec format)
   ratelimit.go                failed-auth throttle, keyed per client IP and per username
   static.go                   embedded UI serving: ETag, gzip, Cache-Control
-static/                       the web UI itself (js/views/*.js, one module per screen)
+static/                       generated web UI (gitignored; only .gitkeep tracked)
+                              source lives in ../ui/ (js/views/*.js, one module per screen)
 ```
 
 ## Endpoints

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1419" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#f3f5f8" media="(prefers-color-scheme: light)" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Eneverre</title>
+  <link rel="icon" type="image/svg+xml" href="/eneverre.svg" />
+  <script src="/boot.js"></script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="boot" class="boot-overlay">
+    <div class="boot-spinner" role="status" aria-label="Loading"></div>
+  </div>
+
+  <div id="login" class="screen">
+    <!-- Svelte owns this screen (src/Login.svelte); main.js mounts into it. -->
+    <div id="login-svelte"></div>
+  </div>
+
+  <div id="force-pw" class="screen" hidden>
+    <!-- Svelte owns this screen (src/ForcePassword.svelte). -->
+    <div id="force-pw-svelte"></div>
+  </div>
+
+  <div id="app" hidden>
+    <div id="app-svelte"></div>
+  </div>
+
+  <div id="ptz-root"></div>
+
+  <section id="device-auth-view" class="users-view" hidden>
+    <div id="device-auth-view-svelte"></div>
+  </section>
+
+  <section id="status-view" class="users-view" hidden>
+    <header class="topbar">
+      <button id="status-back" class="ghost" data-icon="arrow-left"><span class="back-label">Back to Live</span></button>
+      <strong id="status-view-title" data-i18n="status.title">Server status</strong>
+      <span class="grow"></span>
+      <button id="status-refresh" class="ghost" data-i18n="status.refresh">Refresh</button>
+    </header>
+    <div class="users-body">
+      <!-- StatusBody.svelte is mounted here by src/main.js. -->
+      <div id="status-body"></div>
+    </div>
+  </section>
+
+  <section id="users-view" class="users-view" hidden>
+    <div id="users-view-svelte"></div>
+  </section>
+
+  <section id="cameras-view" class="users-view" hidden>
+    <div id="cameras-view-svelte"></div>
+  </section>
+
+  <div id="cam-wizard-svelte"></div>
+
+  <!-- Recording schedules manager -->
+  <div id="schedules-modal-svelte"></div>
+
+  <div id="help-root"></div>
+
+  <div id="settings-modal-svelte"></div>
+
+  <div id="dialog-root"></div>
+
+  <!-- hls.js is NOT loaded here: playback.js lazy-loads hls.min.js on first
+       VOD use (ensureHls), so live-only sessions never download the ~610KB
+       library. -->
+  <div id="upgrade-root"></div>
+  <div id="toast-root"></div>
+
+  <script src="/src/main.js" type="module"></script>
+</body>
+</html>

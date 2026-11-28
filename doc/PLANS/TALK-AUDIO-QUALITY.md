@@ -7,7 +7,7 @@ implemented** and described under [Done](#done) for context.
 See [`doc/TALK.md`](../TALK.md) for the client protocol and the overall talk
 architecture. The backend lives in `internal/backchannel` (RTSP + RTP send
 loop) and `internal/server/handlers_talk.go` (the WebSocket handler); the
-browser client is `go/static/js/util/talk-client.js`.
+browser client is `ui/js/util/talk-client.js`.
 
 ## TL;DR
 
@@ -208,7 +208,7 @@ bursts to the server, so the 400 ms buffer stays naturally low instead of taking
 
 - The worklet must live in a **separate JS file** loaded with
   `audioContext.audioWorklet.addModule(url)` — it can't be inlined like the
-  current callback. Add `go/static/js/util/talk-processor.js` and serve it.
+  current callback. Add `ui/js/util/talk-processor.js` and serve it.
 - Communication moves from a direct buffer read to `port.postMessage`; the
   worklet accumulates 128-sample blocks and posts PCM, the main thread relays it
   over the WebSocket.

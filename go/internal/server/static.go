@@ -33,6 +33,11 @@ func buildStaticAssets(fsys fs.FS) map[string]staticAsset {
 		if err != nil || d.IsDir() {
 			return err
 		}
+		// The embed directory is generated and kept on disk by a tracked
+		// .gitkeep so //go:embed always matches. Never expose that placeholder.
+		if strings.HasPrefix(path.Base(p), ".") {
+			return nil
+		}
 		body, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return err
@@ -76,8 +81,8 @@ func gzipBytes(b []byte) []byte {
 
 // serveStatic serves the embedded UI with ETag-based revalidation (304) and
 // gzip when the client accepts it. Cache-Control is "no-cache" so the browser
-// always revalidates with If-None-Match — correct across redeploys (no
-// content-hashed filenames) while the 304 still avoids re-downloading ~550KB.
+// always revalidates index.html across redeploys; Vite's hashed assets get a
+// cheap 304 too (a future tightening could mark /assets/* immutable).
 func (a *App) serveStatic(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -90,6 +95,12 @@ func (a *App) serveStatic(w http.ResponseWriter, r *http.Request) {
 	}
 	asset, ok := a.assets[p]
 	if !ok {
+		// A binary built without running the UI build step has only the
+		// .gitkeep placeholder embedded. Explain that instead of a bare 404.
+		if p == "/index.html" {
+			serveUINotBuilt(w)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -125,6 +136,33 @@ func (a *App) serveStatic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = w.Write(body)
+}
+
+// uiNotBuiltPage is served when the binary embeds no UI. That is what a plain
+// `go build` on a fresh clone produces: go/static only contains .gitkeep until
+// the web build (make ui / make build) has run.
+const uiNotBuiltPage = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Eneverre UI not built</title>
+</head>
+<body style="font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5">
+<h1>Web UI not built</h1>
+<p>This binary was compiled without the web UI. From the source tree run:</p>
+<pre>make build</pre>
+<p>or, to rebuild only the frontend:</p>
+<pre>make ui</pre>
+<p>The UI source lives in <code>ui/</code>; the build writes it to <code>go/static</code>
+before the Go binary embeds it.</p>
+</body>
+</html>`
+
+func serveUINotBuilt(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(uiNotBuiltPage))
 }
 
 // etagMatches reports whether the If-None-Match header (a comma-separated list,

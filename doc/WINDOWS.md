@@ -28,18 +28,21 @@ Download the `windows-amd64` (or `windows-arm64`) archive from the
 [Releases page][releases], extract it, and copy `eneverre.exe` somewhere
 stable, e.g. `C:\Program Files\Eneverre\eneverre.exe`.
 
-Or build it yourself with a recent Go toolchain (1.22+) — on Windows or by
-cross-compiling from Linux/macOS:
+Or build it yourself with a recent Go toolchain (1.22+) and Node 20.19+ (the
+web UI is a Vite build embedded into the binary):
 
 ```powershell
-# On Windows (from the repo root)
-go -C go build -o ..\eneverre.exe .
+# On Windows (from the repo root; needs make, e.g. Git Bash/MSYS2)
+make build
 ```
 
 ```bash
 # Cross-compile from Linux/macOS
-GOOS=windows GOARCH=amd64 make build   # produces eneverre.exe
+GOOS=windows GOARCH=amd64 make build   # builds the UI, then eneverre.exe
 ```
+
+`make build-go` compiles Go only and embeds the last UI build; a bare
+`go -C go build` embeds a "UI not built" placeholder on a fresh clone.
 
 Verify it runs:
 
