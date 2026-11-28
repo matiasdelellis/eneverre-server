@@ -350,14 +350,24 @@ export function isMobileViewport() {
 }
 
 function openSidebarDrawer() {
-  $("#viewer-side").classList.add("collapsed");
+  const side = $("#viewer-side");
+  if (isMobileViewport()) {
+    // "collapsed" is the desktop icon-rail layout; on mobile the drawer is
+    // the full list, so open with its own class instead.
+    side.classList.remove("collapsed");
+    side.classList.add("drawer-open");
+  } else {
+    side.classList.add("collapsed");
+  }
   const scrim = $("#sidebar-scrim");
   if (scrim) scrim.classList.add("shown");
   scrim?.removeAttribute("hidden");
 }
 
 export function closeSidebarDrawer() {
-  $("#viewer-side").classList.remove("collapsed");
+  const side = $("#viewer-side");
+  side.classList.remove("drawer-open");
+  side.classList.remove("collapsed");
   const scrim = $("#sidebar-scrim");
   if (scrim) scrim.classList.remove("shown");
   scrim?.setAttribute("hidden", "");
@@ -366,7 +376,10 @@ export function closeSidebarDrawer() {
 export function toggleSidebarDrawer(force) {
   if (force === true) { openSidebarDrawer(); return; }
   if (force === false) { closeSidebarDrawer(); return; }
-  if ($("#viewer-side").classList.contains("collapsed")) closeSidebarDrawer();
+  const open = isMobileViewport()
+    ? $("#viewer-side").classList.contains("drawer-open")
+    : $("#viewer-side").classList.contains("collapsed");
+  if (open) closeSidebarDrawer();
   else openSidebarDrawer();
 }
 

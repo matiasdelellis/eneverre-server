@@ -1,4 +1,5 @@
 <script>
+  import { icon } from "../js/ui/icons.js";
   import { closeUserMenu, menuState } from "../js/ui/user-menu.svelte.js";
   import { getSupportedLangs, getLang, setLang, langName, t } from "../js/i18n.js";
   import { effectiveTheme, toggleTheme } from "../js/ui/theme.js";
@@ -50,6 +51,7 @@
     aria-labelledby="user-menu-name"
     onclick={toggle}
   >
+    {@html icon("user")}
     <span class="user-menu-name" id="user-menu-name">{menuState.user?.displayName || menuState.user?.username || ""}</span>
     <span class="user-menu-caret" aria-hidden="true" data-icon="chevron-down"></span>
   </button>

@@ -61,6 +61,11 @@ All notable changes to Eneverre are documented here. Versions follow
 - The camera live-settings dialog is Svelte (`ui/src/SettingsModal.svelte`)
   with `settingsState`; `camera-settings.js` keeps capability gating, API
   calls and modal lifecycle.
+- Mobile walkthrough fixes: the camera drawer now uses its own
+  `drawer-open` class (the desktop 52px rail styles no longer shrink it),
+  the PTZ panel/FAB and wall tap targets get late-cascade mobile rules,
+  and narrow topbars hide the redundant theme button and user name so all
+  camera actions plus the user menu fit.
 - The live wall is Svelte: `ui/src/WallView.svelte` renders the full-area
   states and `ui/src/WallTile.svelte` the tile frame/controls, while `wall.js`
   keeps the media lifecycle (MSE/HLS, thumbnails, audio, clips) in a stable
