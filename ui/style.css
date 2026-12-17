@@ -184,7 +184,8 @@ button {
   transition: filter 0.15s ease, background 0.15s ease, border-color 0.15s ease;
 }
 button:hover { filter: brightness(1.06); }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:focus-visible,
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Themed keyboard-focus ring for form fields, matching buttons. Mouse focus
    stays clean (:focus-visible only fires for keyboard/programmatic focus).
@@ -918,9 +919,9 @@ button.icon-btn {
   right: 16px;
   top: calc(50% + 2px);
   transform: translateY(-50%);
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -962,6 +963,12 @@ button.icon-btn {
   transition: color 0.1s ease;
 }
 .viewer-location-header:hover { color: var(--fg); }
+.viewer-location-header:focus-visible,
+.viewer-thumb:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
 .viewer-location-header.active { color: var(--accent); opacity: 1; }
 .viewer-location-group:first-child .viewer-location-header { padding-top: 0; }
 .viewer-location-header .loc-icon { display: none; font-size: 14px; line-height: 1; }
@@ -2113,6 +2120,7 @@ button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
   cursor: pointer;
 }
 .sched-row:hover { border-color: var(--accent); }
+.sched-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sched-row-main { flex: 1; min-width: 0; }
 .sched-row-name { font-weight: 600; }
 .sched-row-sum { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2752,7 +2760,9 @@ kbd {
   border-radius: 8px;
   padding: 14px;
   text-align: center;
+  transition: border-color 0.12s ease, transform 0.12s ease;
 }
+.status-tile:hover { border-color: var(--border-hover); transform: translateY(-1px); }
 .status-tile-value { font-size: 26px; font-weight: 700; line-height: 1; }
 .status-tile-label {
   margin-top: 6px;
@@ -2890,8 +2900,14 @@ kbd {
    talk/settings/privacy buttons, which no longer fit next to the full user
    name and the redundant theme button (the user menu has the same toggle). */
 @media (max-width: 430px) {
-  .topbar { gap: 4px; padding: 0 6px; }
-  .topbar .view-toggle button.toggle { padding: 0 10px; }
+  .topbar { gap: 3px; padding-left: 5px; padding-right: 5px; }
+  .topbar button { padding: 0 7px; }
+  .topbar button.icon-btn { min-width: 40px; min-height: 40px; }
+  .topbar .view-toggle button.toggle { padding: 0 8px; font-size: 12px; }
+  .topbar .user-menu-trigger { padding: 0 6px; gap: 4px; }
+  .topbar .user-menu-caret { display: none; }
   #theme-toggle { display: none; }
   .topbar .user-menu-name { display: none; }
+  .wall-actions button[data-act="pip"] { display: none; }
+  .sidebar-search-clear { width: 32px; height: 32px; min-width: 32px; }
 }

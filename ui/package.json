@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "prebuild": "node scripts/clean-static.mjs",
+    "check": "node scripts/check-ui.mjs",
+    "test": "node scripts/check-ui.mjs",
+    "prebuild": "node scripts/clean-static.mjs && node scripts/check-ui.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },

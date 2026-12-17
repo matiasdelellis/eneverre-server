@@ -139,6 +139,13 @@
         bind:value={sidebarState.query}
         placeholder={t("sidebar.search")}
         aria-label={t("sidebar.search")}
+        onkeydown={(e) => {
+          if (e.key === "Escape" && sidebarState.query) {
+            e.preventDefault();
+            e.stopPropagation();
+            clearQuery();
+          }
+        }}
       />
       {#if sidebarState.query}
         <button
@@ -169,6 +176,7 @@
           draggable={!query}
           role="button"
           tabindex="0"
+          aria-pressed={isLocActive(group) ? "true" : "false"}
           onclick={() => activateSidebarLocation(group.loc)}
           onkeydown={(e) => onLocKeydown(e, group.loc)}
           ondragstart={(e) => onDragStart(e, group.loc)}
@@ -187,6 +195,7 @@
             tabindex="0"
             role="button"
             aria-label={cam.name || cam.id}
+            aria-pressed={isCamActive(cam) ? "true" : "false"}
             onclick={() => activateSidebarCamera(cam.id)}
             onkeydown={(e) => onCamKeydown(e, cam.id)}
           >
