@@ -1,11 +1,17 @@
 package live
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
+	mcodecs "github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
 )
 
 // primeConnected white-box-initializes a broadcaster into the "connected" state
@@ -129,6 +135,95 @@ func TestBroadcasterConcurrentSubmitAndReset(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+// A new viewer joining when no keyframe/GOP is buffered must trigger the
+// broadcaster's OnNeedKeyframe callback (wired to recorder.RequestKeyframe).
+func TestBroadcasterNewViewerWithoutGOPRequestsKeyframe(t *testing.T) {
+	b := &Broadcaster{}
+	b.Initialize()
+	defer b.Close()
+	primeConnected(b)
+
+	called := make(chan struct{}, 1)
+	b.OnNeedKeyframe = func() {
+		select {
+		case called <- struct{}{}:
+		default:
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+	done := make(chan struct{})
+	go func() {
+		b.HandleStream(httptest.NewRecorder(), req)
+		close(done)
+	}()
+
+	select {
+	case <-called:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("new viewer without a GOP did not request a keyframe")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("HandleStream did not stop after request cancellation")
+	}
+}
+
+// Transcribed/re-encoded AAC-LC audio from G.711/G.722 cameras must be kept by
+// SetTracks and advertised in the MSE mime type so browsers decode it.
+func TestBroadcasterSetTracksIncludesAACAudio(t *testing.T) {
+	b := &Broadcaster{}
+	b.Initialize()
+	defer b.Close()
+
+	err := b.SetTracks([]*fmp4.InitTrack{
+		{
+			ID:        1,
+			TimeScale: 90000,
+			Codec: &mcodecs.H264{
+				SPS: []byte{
+					0x67, 0x42, 0xc0, 0x28, 0xd9, 0x00, 0x78, 0x02,
+					0x27, 0xe5, 0x84, 0x00, 0x00, 0x03, 0x00, 0x04,
+					0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc9, 0x20,
+				},
+				PPS: []byte{0x08, 0x06, 0x07, 0x08},
+			},
+		},
+		{
+			ID:        2,
+			TimeScale: 16000,
+			Codec: &mcodecs.MPEG4Audio{Config: mpeg4audio.AudioSpecificConfig{
+				Type:          mpeg4audio.ObjectTypeAACLC,
+				SampleRate:    16000,
+				ChannelConfig: 1,
+				ChannelCount:  1,
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SetTracks: %v", err)
+	}
+	b.mu.Lock()
+	mime := b.mime
+	tracks := len(b.tracks)
+	initLen := len(b.initBytes)
+	b.mu.Unlock()
+	if tracks != 2 {
+		t.Fatalf("got %d live tracks, want video + AAC audio", tracks)
+	}
+	if !strings.Contains(mime, `mp4a.40.2`) {
+		t.Errorf("live mime %q does not advertise AAC audio", mime)
+	}
+	if initLen == 0 {
+		t.Error("live init is empty")
+	}
 }
 
 // A camera with B-frames starts its DTS below zero. tfdt is unsigned, so the

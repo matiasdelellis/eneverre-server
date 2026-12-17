@@ -109,8 +109,13 @@ func TestVideoFillLeavesContinuousVideo(t *testing.T) {
 // the given codec: enough for the playlist to read the codec.
 func writeInitFile(t *testing.T, path string, codec mcodecs.Codec) {
 	t.Helper()
+	writeInitTracks(t, path, []*fmp4.InitTrack{{ID: 1, TimeScale: 90000, Codec: codec}})
+}
+
+func writeInitTracks(t *testing.T, path string, tracks []*fmp4.InitTrack) {
+	t.Helper()
 	var buf seekablebuffer.Buffer
-	init := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: 90000, Codec: codec}}}
+	init := fmp4.Init{Tracks: tracks}
 	if err := init.Marshal(&buf); err != nil {
 		t.Fatal(err)
 	}
