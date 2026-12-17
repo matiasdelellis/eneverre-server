@@ -239,9 +239,7 @@ input {
 #force-pw-svelte,
 #app-svelte,
 #view-tabs-shell,
-#users-view-svelte,
-#cameras-view-svelte,
-#device-auth-view-svelte,
+#overlay-root,
 #schedules-modal-svelte,
 #cam-wizard-svelte,
 #help-root,
@@ -354,7 +352,9 @@ input {
   padding: 10px 14px;
   background: var(--panel);
   border-top: 1px solid var(--border);
+  box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.08);
   position: relative;
+  z-index: 2;
 }
 /* The canvas is first in the DOM (so the mobile breakpoint can hand it a full
    -width row with flex-wrap alone); `order` puts it back in the middle here,
@@ -383,9 +383,35 @@ input {
   font: inherit;
   cursor: pointer;
 }
-.pb-btn:hover { border-color: var(--border-hover); }
+.pb-canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pb-btn {
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.pb-btn:hover { border-color: var(--border-hover); background: var(--panel); }
+.pb-play-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.pb-clock {
+  flex-shrink: 0;
+  min-width: 76px;
+  padding: 6px 9px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--fg);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
 .pb-live-btn { background: var(--accent) var(--accent-grad); border-color: var(--accent); color: white; }
-.pb-live-btn:hover { filter: brightness(1.1); }
+.pb-live-btn:hover { filter: brightness(1.1); background: var(--accent); }
 .pb-canvas {
   flex: 1;
   min-width: 0;
@@ -428,9 +454,9 @@ input {
   display: flex;
   align-items: center;
   gap: 14px;
-  height: 52px;
+  height: calc(52px + env(safe-area-inset-top, 0px));
   flex-shrink: 0;
-  padding: 0 20px;
+  padding: env(safe-area-inset-top, 0px) 20px 0;
   background: var(--topbar-bg);
   /* Vertical-only gradient — shared with .viewer-side-header so the split
      band reads as one continuous surface (see the token comment). */
@@ -443,11 +469,9 @@ input {
    <strong> in place of the main view's "Live / Playback" tab list;
    keep it on the same baseline. */
 .topbar strong { font-size: 16px; font-weight: 600; }
-/* Container for the controls that are always reachable from whichever
-   topbar is active: theme toggle + signed-in user menu. It's a single
-   DOM element re-parented into the active topbar on view switch (see
-   `moveGlobalControlsTo` in app-shell.js), so all three topbars share
-   one instance with no ID duplication. */
+/* Controls always reachable from whichever topbar is active: theme toggle
+   + signed-in user menu. Rendered by GlobalTopbarControls.svelte in the
+   active topbar only, so IDs stay unique. */
 .global-topbar-controls { display: flex; align-items: center; gap: 6px; }
 /* Recolor the topbar's controls against its (in light mode, dark) surface.
    Scoped to .topbar so the sidebar — which shares --panel — is untouched. */
@@ -683,8 +707,8 @@ button.icon-btn {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px;
-  height: 52px;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 12px 12px;
+  height: calc(52px + env(safe-area-inset-top, 0px));
   flex-shrink: 0;
   /* Same surface as the topbar so the two share one continuous header band
      across the full width; the sidebar body below stays --panel. */
@@ -696,7 +720,7 @@ button.icon-btn {
 }
 .viewer-side.collapsed .viewer-side-header {
   justify-content: center;
-  padding: 10px 0;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 0 10px;
 }
 /* Brand inside the sidebar header. The icon stays visible when the
    sidebar is collapsed; the wordmark hides so the bar stays narrow. */
@@ -1048,8 +1072,8 @@ button.icon-btn {
   /* Topbar is tighter on mobile so the segmented control + user menu
      fit comfortably on a 360px screen. */
   .topbar {
-    height: 48px;
-    padding: 0 10px;
+    height: calc(48px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 10px 0;
     gap: 8px;
   }
   /* Bump every topbar button to 40px on mobile (touch-target size) and
@@ -1143,7 +1167,12 @@ button.icon-btn {
   align-items: center;
   justify-content: center;
   gap: 10px;
+  padding: 14px 22px;
   color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
 }
 /* Shared by .spinner-icon and .wall-buffering-icon (below); each still sets
    its own size/opacity, and only the tile icon's animation is conditional
@@ -1183,6 +1212,10 @@ button.icon-btn {
 }
 .wall-empty-text { margin: 0; font-size: 14px; line-height: 1.45; }
 .wall-empty-cta { margin-top: 12px; }
+.wall-empty-cta:has(> svg) { display: inline-flex; align-items: center; gap: 7px; }
+.wall-error-icon { color: var(--danger); opacity: 0.8; }
+.wall-error-text { margin: 0; font-size: 14px; line-height: 1.45; }
+.wall-no-match .wall-empty-icon { opacity: 0.45; }
 .wall-loading {
   position: absolute;
   inset: 0;
@@ -1195,7 +1228,8 @@ button.icon-btn {
   margin: 0;
   padding: 0;
 }
-.wall-no-recording {
+.wall-no-recording,
+.wall-placeholder {
   position: absolute;
   inset: 0;
   display: flex;
@@ -1207,13 +1241,16 @@ button.icon-btn {
   color: var(--muted);
   font-size: 13px;
   margin: 0;
-  padding: 0;
+  padding: 14px;
   text-align: center;
 }
-.wall-no-recording-icon {
+.wall-no-recording-icon,
+.wall-placeholder-icon {
   font-size: 32px;
   opacity: 0.5;
+  line-height: 1;
 }
+.wall-placeholder-text { max-width: 46ch; line-height: 1.45; }
 .wall-vod-error .wall-no-recording-icon {
   color: var(--danger);
   opacity: 0.8;
@@ -1257,6 +1294,15 @@ button.icon-btn {
   flex: 0 0 var(--tile-w);
   max-width: 100%;
   border: 1px solid var(--border);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.wall-tile:hover {
+  border-color: var(--border-hover);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
+}
+.wall-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .wall-media {
   position: absolute;
@@ -1268,7 +1314,19 @@ button.icon-btn {
   object-fit: contain;
   display: block;
 }
-.wall-tile:fullscreen { border: 0; border-radius: 0; }
+.wall-tile:fullscreen {
+  border: 0;
+  border-radius: 0;
+  background: #000;
+  aspect-ratio: auto;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  flex: none;
+}
+.wall-tile:fullscreen .wall-overlay { opacity: 1; }
+.wall-tile:fullscreen .wall-media { inset: 0; }
 .wall-overlay {
   position: absolute;
   inset: 0;
@@ -1302,27 +1360,53 @@ button.icon-btn {
 }
 .wall-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
   flex-shrink: 0;
   pointer-events: auto;
 }
 .wall-actions button {
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.64);
   color: white;
   border: 0;
-  border-radius: 6px;
-  padding: 4px 10px;
-  font-size: 14px;
+  border-radius: 8px;
+  padding: 6px 9px;
+  min-width: 32px;
+  min-height: 32px;
+  font-size: 15px;
   cursor: pointer;
   line-height: 1;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  transition: background 0.12s ease, opacity 0.12s ease;
 }
-.wall-actions button:hover { background: rgba(0, 0, 0, 0.8); }
+.wall-actions button:hover { background: rgba(0, 0, 0, 0.82); }
+.wall-actions button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 1px;
+}
+.wall-actions button.active {
+  background: rgba(59, 130, 246, 0.86);
+}
+.wall-actions button.active:hover { background: rgba(59, 130, 246, 0.96); }
 .wall-actions button.clipping {
   background: rgba(239, 68, 68, 0.85);
   animation: clip-pulse 1s ease-in-out infinite;
+}
+.wall-clip-elapsed { font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* Touch devices have no hover: keep the tile controls visible and give them
+   a comfortable tap target even on tablets wider than the mobile breakpoint. */
+@media (hover: none), (pointer: coarse) {
+  .wall-overlay { opacity: 1; }
+  .wall-actions button {
+    min-width: 38px;
+    min-height: 38px;
+    padding: 8px 10px;
+  }
 }
 
 /* Push-to-talk trigger, centred at the bottom of the selected camera tile.
@@ -1573,6 +1657,7 @@ button.icon-btn {
   border-bottom: 1px solid var(--border);
   cursor: grab;
   user-select: none;
+  touch-action: none;
 }
 /* Grab-affordance dots on the left of the header so it reads as draggable. */
 .ptz-modal-header::before {
@@ -2153,9 +2238,12 @@ html.booting body > *:not(#boot) { display: none !important; }
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  /* Keep the loading spinner turning (a frozen spinner reads as a hang),
-     just slower than its default. */
-  .boot-spinner {
+  /* Keep the loading spinners turning (a frozen spinner reads as a hang),
+     just slower than their default. */
+  .boot-spinner,
+  .spinner-icon,
+  .wall-buffering-icon,
+  .wall-talk.connecting::before {
     animation-duration: 1.6s !important;
     animation-iteration-count: infinite !important;
   }
@@ -2273,7 +2361,7 @@ html.booting body > *:not(#boot) { display: none !important; }
 .upgrade-prompt {
   position: fixed;
   left: 50%;
-  bottom: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   transform: translate(-50%, 24px);
   display: flex;
   align-items: center;
@@ -2365,7 +2453,7 @@ html.booting body > *:not(#boot) { display: none !important; }
 
 @media (max-width: 480px) {
   .upgrade-prompt {
-    bottom: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
     gap: 10px;
     padding: 10px 12px;
     width: calc(100vw - 20px);
@@ -2377,7 +2465,7 @@ html.booting body > *:not(#boot) { display: none !important; }
 /* ---------- Toast notifications ---------- */
 .toast-container {
   position: fixed;
-  bottom: 20px;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -2711,8 +2799,8 @@ kbd {
   .wall-actions button {
     padding: 8px 12px;
     font-size: 16px;
-    min-height: 36px;
-    min-width: 36px;
+    min-height: 38px;
+    min-width: 38px;
   }
   .wall-name { font-size: 15px; }
 }

@@ -7,11 +7,15 @@
 // Reconnects automatically: a flaky/far camera drops the source periodically,
 // which resets the broadcaster and ends this HTTP stream. Instead of going
 // black, we rebuild the pipeline and retry until .destroy() is called.
-import { makeMsg } from "../util/dom.js";
 import { apiFetch } from "../api.js";
 import { setCamStatus } from "../ui/cam-status.js";
-import { ensureTileBuffering } from "../ui/buffering.js";
 import { t } from "../i18n.js";
+import {
+  clearTileOverlay,
+  getTileOverlay,
+  setTileOverlay,
+  setTileRetry,
+} from "./wall.svelte.js";
 
 const TARGET = 1.2;          // seconds of latency to hold at the live edge
 const RECONNECT_MS = 1500;   // base wait before retrying after the source drops
@@ -22,7 +26,7 @@ const RECONNECT_MAX_MS = 30000; // cap for the exponential reconnect backoff
 export function attachMse(cam, video) {
   const MSE = window.ManagedMediaSource || window.MediaSource;
   if (!MSE) {
-    video.replaceWith(makeMsg(t("mse.unsupported")));
+    setTileOverlay(cam.id, { kind: "placeholder", icon: "alert-triangle", text: t("mse.unsupported") });
     return null;
   }
   const managedMse = typeof window.ManagedMediaSource !== "undefined";
@@ -42,11 +46,10 @@ export function attachMse(cam, video) {
   let objectUrl = null;
   let reconnectCount = 0;
   const tile = video.closest(".wall-tile");
-  let bufferingEl = null;
+  const BUFFERING_KINDS = ["buffering", "connection-lost"];
 
-  const ensureOverlay = () => {
-    bufferingEl = ensureTileBuffering(tile);
-    return bufferingEl;
+  const showBuffering = (text = t("loading")) => {
+    setTileOverlay(cam.id, { kind: "buffering", text });
   };
   // Removes the loading/connection-lost overlay. It deliberately does NOT
   // reset reconnectCount: connect() calls this at the start of every attempt,
@@ -54,7 +57,7 @@ export function attachMse(cam, video) {
   // the "offline + Retry" state unreachable. The counter resets on a successful
   // `playing` event, or explicitly from retryNow/resume.
   const removeOverlay = () => {
-    if (bufferingEl) { bufferingEl.remove(); bufferingEl = null; }
+    clearTileOverlay(cam.id, BUFFERING_KINDS);
   };
 
   const clearConn = () => {
@@ -68,7 +71,8 @@ export function attachMse(cam, video) {
     destroyed = true;
     if (retry) { clearTimeout(retry); retry = null; }
     clearConn();
-    removeOverlay();
+    setTileRetry(cam.id, null);
+    clearTileOverlay(cam.id);
     try {
       video.pause();
       video.playbackRate = 1.0;
@@ -111,37 +115,19 @@ export function attachMse(cam, video) {
     // single pending retry so the backoff schedule stays deterministic.
     if (retry) { clearTimeout(retry); retry = null; }
     reconnectCount++;
-    const el = ensureOverlay();
     if (reconnectCount > 3) {
       setCamStatus(cam.id, "offline");
-      if (el) {
-        el.classList.add("wall-connection-lost");
-        el.querySelector(".wall-buffering-text").textContent = t("connection_lost");
-        ensureRetryButton(el);
-      }
+      setTileRetry(cam.id, retryNow);
+      setTileOverlay(cam.id, { kind: "connection-lost", text: t("connection_lost"), retry: true });
     } else {
       setCamStatus(cam.id, "connecting");
-      if (el) {
-        el.classList.remove("wall-connection-lost");
-        el.querySelector(".wall-buffering-text").textContent = t("loading");
-      }
+      showBuffering();
     }
     // Exponential backoff capped at RECONNECT_MAX_MS: transient drops still
     // recover in ~1.5s, but a permanently-dead camera settles to one retry
     // every 30s instead of hammering /live/info + /live/stream forever.
     const delay = Math.min(RECONNECT_MS * 2 ** Math.max(0, reconnectCount - 1), RECONNECT_MAX_MS);
     retry = setTimeout(() => { retry = null; connect(); }, delay);
-  };
-
-  // Adds a Retry button to the connection-lost overlay (once).
-  const ensureRetryButton = (el) => {
-    if (el.querySelector(".wall-retry-btn")) return;
-    const btn = document.createElement("button");
-    btn.className = "wall-retry-btn";
-    btn.type = "button";
-    btn.textContent = t("retry");
-    btn.addEventListener("click", (e) => { e.stopPropagation(); retryNow(); });
-    el.appendChild(btn);
   };
 
   async function connect() {
@@ -173,8 +159,11 @@ export function attachMse(cam, video) {
       if (info.reason === "unsupported_codec") {
         setCamStatus(cam.id, "offline");
         const codec = info.codec || "This codec";
-        const msg = t("mse.unsupported_codec", { codec });
-        video.replaceWith(makeMsg(msg));
+        setTileOverlay(cam.id, {
+          kind: "placeholder",
+          icon: "alert-triangle",
+          text: t("mse.unsupported_codec", { codec }),
+        });
         return;
       }
       scheduleReconnect(); // camera reconnecting
@@ -191,7 +180,7 @@ export function attachMse(cam, video) {
       const msg = isHevc
         ? t("mse.hevc_not_supported")
         : t("mse.codec_unsupported");
-      video.replaceWith(makeMsg(msg));
+      setTileOverlay(cam.id, { kind: "placeholder", icon: "alert-triangle", text: msg });
       return;
     }
 
@@ -304,12 +293,13 @@ export function attachMse(cam, video) {
     // they stack up on the persistent <video> element on every reconnect — a
     // flaky camera retrying for hours would accumulate hundreds of live handlers.
     // waitingTimer lives in the attachMse scope (cleared by clearConn) so a
-    // destroy during the 2s delay can't fire ensureOverlay on a dead tile.
+    // destroy during the 2s delay can't paint buffering over a dead tile.
     video.addEventListener("waiting", () => {
-      if (!tile || tile.querySelector(".wall-buffering")) return;
+      const ov = getTileOverlay(cam.id);
+      if (!tile || ov) return;
       if (!video.buffered.length) {
         if (!waitingTimer) waitingTimer = setTimeout(() => {
-          if (!video.paused) { const el = ensureOverlay(); if (el) el.classList.remove("wall-connection-lost"); }
+          if (!video.paused) showBuffering();
         }, 2000);
         return;
       }
@@ -324,6 +314,7 @@ export function attachMse(cam, video) {
       if (waitingTimer) { clearTimeout(waitingTimer); waitingTimer = null; }
       reconnectCount = 0; // healthy stream: the next drop starts a fresh backoff
       removeOverlay();
+      setTileRetry(cam.id, null);
       setCamStatus(cam.id, "online");
     }, { signal });
     // A decode error puts the element (and its MediaSource) into a terminal

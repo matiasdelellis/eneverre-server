@@ -1,8 +1,6 @@
-import { $ } from "../util/dom.js";
 import { getState, on } from "../state.js";
 import { alertModal } from "../ui/dialog.js";
 import { createTalkClient } from "../util/talk-client.js";
-import { icon } from "../ui/icons.js";
 import { t } from "../i18n.js";
 import { can } from "../util/role.js";
 import { talkState } from "./talk.svelte.js";
@@ -23,8 +21,9 @@ import { talkState } from "./talk.svelte.js";
 // away. It reads the selected cam straight from the synchronous camerasCache,
 // so it depends on neither PTZ nor a network fetch.
 //
-// The topbar button is rendered by Shell.svelte from talkState; the per-tile
-// trigger is still appended to the wall's tile (wall.js is vanilla for now).
+// Both controls are Svelte-rendered from talkState: the topbar arm button in
+// Shell.svelte and the per-tile trigger in WallTile.svelte. This module owns
+// the microphone stream and the WebSocket session lifecycle.
 
 let armGen = 0;             // bumped by disarm; an arm() that awaited across it is stale
 let stream = null;          // the armed mic MediaStream (this module owns it)
@@ -63,7 +62,6 @@ async function arm() {
   stream = s;
   talkState.armed = true;
   talkState.sessionState = "idle";
-  syncTalkOverlay();
 }
 
 export function disarm() {
@@ -72,25 +70,23 @@ export function disarm() {
   if (stream) { try { stream.getTracks().forEach((t) => t.stop()); } catch {} stream = null; }
   talkState.armed = false;
   talkState.sessionState = "idle";
-  removeOverlay();
 }
 
 // --- talk session (connect / disconnect) ---------------------------------
 
-function toggleTalk() {
+export function toggleTalkSession() {
   if (!talkState.armed || !talkState.cam || !stream) return;
   if (client) { client.userStopped = true; client.stop(); return; } // stop → onEnd resets to idle
   talkState.sessionState = "connecting";
-  applyOverlayState();
   let becameReady = false;
   const c = createTalkClient(talkState.cam.id, {
     stream,
-    onReady: () => { becameReady = true; if (client === c) { talkState.sessionState = "talking"; applyOverlayState(); } },
+    onReady: () => { becameReady = true; if (client === c) talkState.sessionState = "talking"; },
     onEnd: () => {
       // A close before "ready" that we didn't ask for means the camera
       // backchannel dial failed — surface it instead of silently reverting.
       const failed = !becameReady && !c.userStopped;
-      if (client === c) { client = null; talkState.sessionState = "idle"; applyOverlayState(); }
+      if (client === c) { client = null; talkState.sessionState = "idle"; }
       if (failed) alertModal(t("talk.connect_failed"), { title: t("talk.title") });
     },
   });
@@ -100,61 +96,9 @@ function toggleTalk() {
     c.start();
   } catch (err) {
     // Synchronous failure (e.g. AudioContext blocked): onEnd never fires here.
-    if (client === c) { client = null; talkState.sessionState = "idle"; applyOverlayState(); }
+    if (client === c) { client = null; talkState.sessionState = "idle"; }
     alertModal(t("talk.start_failed", { msg: err.message || err }), { title: t("talk.title") });
   }
-}
-
-// --- tile overlay (bottom-centre talk trigger) ---------------------------
-
-function currentTile() {
-  if (!talkState.cam) return null;
-  return $(`#wall .wall-tile[data-id="${CSS.escape(talkState.cam.id)}"]`);
-}
-
-function removeOverlay() {
-  for (const el of document.querySelectorAll(".wall-talk")) el.remove();
-}
-
-function applyOverlayState() {
-  const btn = document.querySelector(".wall-talk");
-  if (!btn) return;
-  btn.classList.toggle("connecting", talkState.sessionState === "connecting");
-  btn.classList.toggle("talking", talkState.sessionState === "talking");
-  if (talkState.sessionState === "connecting") {
-    // The spinner is drawn by CSS (.wall-talk.connecting::before); leave the
-    // button empty so we don't stack a second, non-spinning loader glyph.
-    btn.innerHTML = "";
-    btn.title = t("talk.connecting");
-  } else if (talkState.sessionState === "talking") {
-    btn.innerHTML = icon("mic-off");
-    btn.title = t("talk.talking");
-  } else {
-    btn.innerHTML = icon("mic");
-    btn.title = t("talk.idle");
-  }
-  btn.setAttribute("aria-label", btn.title);
-}
-
-// Ensure the overlay button exists in the selected tile (re-injecting after a
-// wall re-render, which recreates tiles) and reflects the current session
-// state; remove it when not armed or the tile is gone.
-function syncTalkOverlay() {
-  const tile = talkState.armed ? currentTile() : null;
-  if (!tile) { removeOverlay(); return; }
-  // Drop any stray overlay left on a different tile.
-  for (const el of document.querySelectorAll(".wall-talk")) {
-    if (el.parentElement !== tile) el.remove();
-  }
-  let btn = tile.querySelector(".wall-talk");
-  if (!btn) {
-    btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "wall-talk";
-    btn.addEventListener("click", (e) => { e.stopPropagation(); toggleTalk(); });
-    tile.appendChild(btn);
-  }
-  applyOverlayState();
 }
 
 // --- selection sync (subscribed to state signals) ------------------------
@@ -174,12 +118,10 @@ function syncTalk() {
   // the mic and any in-flight session — or voids a pending permission prompt,
   // so the grant doesn't arm the camera the user just left.
   if ((talkState.armed || talkState.arming) && changed) disarm();
-  syncTalkOverlay();
 }
 
 export function initTalk() {
-  // Resync on selection changes and after the wall recreates its tiles (the
-  // latter re-injects the per-tile overlay). No PTZ, no fetch.
+  // Resync on selection/view changes. No PTZ, no fetch.
   on("wallFilter", syncTalk);
   on("viewMode", syncTalk);
   on("wallRendered", syncTalk);
@@ -193,10 +135,10 @@ export function initTalk() {
     // Already handled (a focused wall tile / sidebar entry activating on
     // Space): toggling talk too would make one press do two things.
     if (e.defaultPrevented) return;
-    if (!talkState.armed || !talkState.cam || !currentTile()) return;
+    if (!talkState.armed || !talkState.cam) return;
     const tgt = e.target;
     if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.isContentEditable)) return;
     e.preventDefault();
-    toggleTalk();
+    toggleTalkSession();
   });
 }

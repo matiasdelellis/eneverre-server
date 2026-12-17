@@ -1,15 +1,26 @@
 <script>
   import { wallState } from "../js/views/wall.svelte.js";
-  import { setOverlay, setWallFilter } from "../js/state.js";
+  import { setOverlay, setWallFilter, getState } from "../js/state.js";
   import { icon } from "../js/ui/icons.js";
   import { t } from "../js/i18n.js";
   import WallTile from "./WallTile.svelte";
+
+  async function retry() {
+    const { loadWall } = await import("../js/views/wall.js");
+    loadWall(getState().viewMode === "playback" ? "playback" : "live");
+  }
 </script>
 
 {#if wallState.kind === "loading"}
   <p class="muted wall-status">{wallState.loadingText}</p>
 {:else if wallState.kind === "error"}
-  <p class="error wall-status">{wallState.message}</p>
+  <div class="wall-empty wall-error wall-status" role="alert">
+    <div class="wall-empty-icon wall-error-icon" aria-hidden="true">{@html icon("alert-triangle")}</div>
+    <p class="error wall-error-text">{wallState.message}</p>
+    <button class="ghost wall-empty-cta" id="wall-retry" onclick={retry}>
+      {@html icon("refresh-cw")}<span>{t("retry")}</span>
+    </button>
+  </div>
 {:else if wallState.kind === "empty"}
   <div class="wall-empty wall-status">
     <div class="wall-empty-icon" aria-hidden="true">{@html icon("camera")}</div>
@@ -22,10 +33,13 @@
     {/if}
   </div>
 {:else if wallState.kind === "no-match"}
-  <p class="muted wall-status">
-    {wallState.message}
-    <button class="ghost" id="wall-clear" onclick={() => setWallFilter({ type: "all" })}>{t("show_all")}</button>
-  </p>
+  <div class="wall-empty wall-no-match wall-status">
+    <div class="wall-empty-icon" aria-hidden="true">{@html icon("camera-off")}</div>
+    <p class="muted wall-empty-text">{wallState.message}</p>
+    <button class="ghost wall-empty-cta" id="wall-clear" onclick={() => setWallFilter({ type: "all" })}>
+      {@html icon("layout-grid")}<span>{t("show_all")}</span>
+    </button>
+  </div>
 {:else if wallState.kind === "playback-loading"}
   <p class="wall-status wall-loading-status" role="status" aria-live="polite">
     <span class="spin-icon spinner-icon" aria-hidden="true">{@html icon("loader")}</span>

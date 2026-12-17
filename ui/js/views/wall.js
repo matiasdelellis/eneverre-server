@@ -1,4 +1,4 @@
-import { $, $$, makeMsg } from "../util/dom.js";
+import { $, $$ } from "../util/dom.js";
 import { tick } from "svelte";
 import { getState, setWallFilter, on, emit } from "../state.js";
 import { fetchCameras, token, apiFetch } from "../api.js";
@@ -9,51 +9,49 @@ import { hidePtzModal, centerOnVideoPoint } from "./ptz.js";
 import { toast } from "../ui/toast.js";
 import { t } from "../i18n.js";
 import { setCamStatus } from "../ui/cam-status.js";
-import { icon } from "../ui/icons.js";
 import { loadJson, USER_KEY } from "../util/storage.js";
-import { wallState } from "./wall.svelte.js";
+import {
+  wallState,
+  tileUi,
+  ensureTileUi,
+  clearTileOverlay,
+  clearAllTileRetries,
+  setTileOverlay,
+  setTileRetry,
+} from "./wall.svelte.js";
 
 // Longest clip the save button will request. Guards against a forgotten
 // "recording" marker producing a multi-hour download.
 const MAX_CLIP_SECONDS = 5 * 60;
 
-// Reflect a video's muted state on its mute button (glyph + tooltip).
-function setMuteButton(btn, muted) {
-  if (!btn) return;
-  btn.innerHTML = icon(muted ? "volume-x" : "volume-2");
-  btn.title = muted ? t("wall.unmute") : t("wall.mute");
-}
-
-// Mute every wall tile except `keep`, updating each mute button so the
-// wall never has more than one camera playing audio at once.
-function muteAllTiles(keep) {
+// Mute every wall tile except `keepId`, so the wall never has more than one
+// camera playing audio at once. WallTile.svelte renders the button glyph from
+// the reactive tileUi store; this only updates state and the live <video>.
+function muteAllTiles(keepId) {
   for (const t of $$("#wall .wall-tile")) {
-    if (t === keep) continue;
-    delete t.dataset.audio;
+    const id = t.dataset.id;
+    if (!id || id === keepId) continue;
+    const ui = ensureTileUi(id);
+    ui.muted = true;
     const video = t.querySelector("video");
-    if (video && !video.muted) {
-      video.muted = true;
-      setMuteButton(t.querySelector('button[data-act="mute"]'), true);
-    }
+    if (video && !video.muted) video.muted = true;
   }
 }
 
-// The tile's audio choice lives on the tile (data-audio="1"), not on its
-// <video>: switching to playback, seeking, a gap or a retry replace the
-// element, and every new one reads tileMuted() so the camera the user is
-// listening to keeps its sound.
+// The tile's audio choice lives in the reactive tileUi store (keyed by camera
+// id), not on its <video>: switching to playback, seeking, a gap or a retry
+// replace the element, and every new one reads tileMuted() so the camera the
+// user is listening to keeps its sound.
 export function tileMuted(tile) {
-  return tile.dataset.audio !== "1";
+  return ensureTileUi(tile?.dataset?.id).muted;
 }
 
 // restoreTileAudio re-applies the remembered audio camera to a freshly
 // rendered tile (the wall is rebuilt on every filter/mode change).
 function restoreTileAudio(tile, cam) {
-  if (cam.id !== audioCamId) return;
-  tile.dataset.audio = "1";
+  const muted = ensureTileUi(cam.id).muted;
   const v = tile.querySelector("video");
-  if (v) v.muted = false;
-  setMuteButton(tile.querySelector('button[data-act="mute"]'), false);
+  if (v) v.muted = muted;
 }
 
 // mm:ss for the live clip counter.
@@ -76,11 +74,6 @@ const wallInstances = new Map();
 // the render state and appended tiles, duplicating the grid and leaving MSE
 // instances streaming for cameras no longer shown.
 let wallLoadGen = 0;
-
-// The single camera currently playing audio (only one at a time). Remembered
-// across wall re-renders — selecting a camera or location rebuilds the tiles,
-// and the previously unmuted camera keeps its audio if it's still shown.
-let audioCamId = null;
 
 // While a tile plays live, grab a frame every THUMB_GRAB_MS and push it to the
 // sidebar thumbnail — reusing the video the browser is already decoding rather
@@ -140,7 +133,7 @@ export function gridLayout(count) {
   return { cols: best.cols, tilePct: (best.tileW / W) * 100 };
 }
 
-function snapshotTile(tile, video, cam) {
+function snapshotTile(video, cam) {
   if (!video || !video.videoWidth || !video.videoHeight) {
     toast(t("mse.snapshot_unavailable"), { type: "error" });
     return;
@@ -207,104 +200,123 @@ function selectCamFromTile(camId) {
   setWallFilter({ type: "cam", value: camId });
 }
 
-// WallTile.svelte renders the frame, dot and action buttons; this attaches the
-// pointer/keyboard behavior to the tile node. Media elements live in the
-// .wall-media slot and are managed by setTileMode/playback.js.
+// tileAction handles one of the tile's overlay buttons. WallTile.svelte calls
+// it directly from the button's click handler, so the buttons' glyphs, titles
+// and disabled state render from reactive state instead of innerHTML writes.
+export async function tileAction(cam, tile, act) {
+  if (!tile) return;
+  if (act === "mute") {
+    const ui = ensureTileUi(cam.id);
+    const unmuting = ui.muted;
+    // Only one camera plays audio at a time: mute every other tile before
+    // unmuting this one.
+    if (unmuting) muteAllTiles(cam.id);
+    ui.muted = !unmuting;
+    // The tile's current <video>, not the one it was built with: playback
+    // replaces it.
+    const cur = tile.querySelector("video");
+    if (cur) cur.muted = !unmuting;
+  } else if (act === "fs") {
+    if (document.fullscreenElement === tile) document.exitFullscreen();
+    else tile.requestFullscreen?.();
+  } else if (act === "pip") {
+    const video = tile.querySelector("video");
+    if (!video || !document.pictureInPictureEnabled) return;
+    try {
+      if (document.pictureInPictureElement === video) await document.exitPictureInPicture();
+      else await video.requestPictureInPicture();
+    } catch (err) {
+      toast(t("wall.pip_failed", { err: err.message || String(err) }), { type: "error" });
+    }
+  } else if (act === "snap") {
+    snapshotTile(tile.querySelector("video"), cam);
+  } else if (act === "clip") {
+    const ui = ensureTileUi(cam.id);
+    if (ui.clipState === "saving" || ui.clipState === "error") return;
+    if (tile._clipStart) {
+      // Second click: mark the end using the same clock as the start
+      // (wall-clock in live, timeline position in playback) so the
+      // duration is measured on a single time base.
+      let endMsec;
+      if (tile.dataset.mode === "live") {
+        endMsec = Date.now();
+      } else {
+        const { getTimeline } = await import("./playback.js");
+        const tl = getTimeline();
+        endMsec = tl ? tl.getCurrent() : Date.now();
+      }
+      const startedAt = tile._clipStartAt;
+      resetClipState(tile);
+      let durationSec = (endMsec - startedAt) / 1000;
+      if (!(durationSec > 0)) {
+        // End is at or before the start (double-click, scrub back):
+        // nothing to download, just reset the button.
+        return;
+      }
+      if (durationSec > MAX_CLIP_SECONDS) {
+        durationSec = MAX_CLIP_SECONDS;
+        toast(t("wall.clip_capped", { minutes: MAX_CLIP_SECONDS / 60 }), { type: "info" });
+      }
+      ui.clipState = "saving";
+      try {
+        const { downloadClip } = await import("./playback.js");
+        await downloadClip(cam.id, startedAt, durationSec);
+      } catch (err) {
+        console.warn("clip download failed", err);
+        toast(t("wall.clip_failed", { err: err.message }), { type: "error" });
+        ui.clipState = "error";
+        clearTimeout(tile._clipResetTimer);
+        tile._clipResetTimer = setTimeout(() => {
+          if (ui.clipState === "error") ui.clipState = "idle";
+        }, 2000);
+        return;
+      }
+      ui.clipState = "idle";
+      toast(t("wall.clip_saved", { elapsed: fmtElapsed(durationSec) }), { type: "success" });
+    } else {
+      // First click: mark start time
+      const mode = tile.dataset.mode;
+      let startMsec;
+      if (mode === "live") {
+        startMsec = Date.now();
+      } else {
+        const { getTimeline } = await import("./playback.js");
+        const tl = getTimeline();
+        startMsec = tl ? tl.getCurrent() : Date.now();
+      }
+      tile._clipStart = true;
+      tile._clipStartAt = startMsec;
+      clearTimeout(tile._clipResetTimer);
+      ui.clipState = "recording";
+      ui.clipElapsed = 0;
+      // Live clips are wall-clock bound, so tick a visible counter.
+      // Playback clips advance with the timeline, so leave the marker
+      // static (the elapsed time isn't real seconds).
+      if (mode === "live") {
+        if (tile._clipTimer) clearInterval(tile._clipTimer);
+        tile._clipTimer = setInterval(() => {
+          const sec = (Date.now() - startMsec) / 1000;
+          ui.clipElapsed = Math.min(sec, MAX_CLIP_SECONDS);
+        }, 500);
+      }
+    }
+  }
+}
+
+// WallTile.svelte renders the frame, dot and action buttons and calls
+// tileAction() for button clicks; this attaches the remaining pointer/keyboard
+// behavior to the tile body. Media elements live in the .wall-media slot and
+// are managed by setTileMode/playback.js.
 function attachTileBehavior(tile, cam) {
   const ac = new AbortController();
   const on = (type, handler, opts = {}) => tile.addEventListener(type, handler, { ...opts, signal: ac.signal });
 
   on("click", async (e) => {
-    const btn = e.target.closest("button[data-act]");
-    if (btn) {
-      e.stopPropagation();
-      if (btn.dataset.act === "mute") {
-        const unmuting = tileMuted(tile);
-        // Only one camera plays audio at a time: mute every other tile
-        // before unmuting this one.
-        if (unmuting) muteAllTiles(tile);
-        if (unmuting) tile.dataset.audio = "1"; else delete tile.dataset.audio;
-        // The tile's current <video>, not the one it was built with: playback
-        // replaces it.
-        const cur = tile.querySelector("video");
-        if (cur) cur.muted = !unmuting;
-        audioCamId = unmuting ? cam.id : null;
-        setMuteButton(btn, !unmuting);
-      } else if (btn.dataset.act === "fs") {
-        if (document.fullscreenElement === tile) document.exitFullscreen();
-        else tile.requestFullscreen?.();
-      } else if (btn.dataset.act === "snap") {
-        snapshotTile(tile, tile.querySelector("video"), cam);
-      } else if (btn.dataset.act === "clip") {
-        if (tile._clipStart) {
-          // Second click: mark the end using the same clock as the start
-          // (wall-clock in live, timeline position in playback) so the
-          // duration is measured on a single time base.
-          let endMsec;
-          if (tile.dataset.mode === "live") {
-            endMsec = Date.now();
-          } else {
-            const { getTimeline } = await import("./playback.js");
-            const tl = getTimeline();
-            endMsec = tl ? tl.getCurrent() : Date.now();
-          }
-          resetClipButton(tile, btn);
-          let durationSec = (endMsec - tile._clipStartAt) / 1000;
-          tile._clipStart = null;
-          if (!(durationSec > 0)) {
-            // End is at or before the start (double-click, scrub back):
-            // nothing to download, just reset the button.
-            return;
-          }
-          if (durationSec > MAX_CLIP_SECONDS) {
-            durationSec = MAX_CLIP_SECONDS;
-            toast(t("wall.clip_capped", { minutes: MAX_CLIP_SECONDS / 60 }), { type: "info" });
-          }
-          btn.disabled = true;
-          btn.innerHTML = icon("loader");
-          try {
-            const { downloadClip } = await import("./playback.js");
-            await downloadClip(cam.id, tile._clipStartAt, durationSec);
-          } catch (err) {
-            console.warn("clip download failed", err);
-            btn.innerHTML = icon("x-circle");
-            toast(t("wall.clip_failed", { err: err.message }), { type: "error" });
-            setTimeout(() => { btn.disabled = false; btn.innerHTML = icon("save"); }, 2000);
-            return;
-          }
-          btn.disabled = false;
-          btn.innerHTML = icon("save");
-          toast(t("wall.clip_saved", { elapsed: fmtElapsed(durationSec) }), { type: "success" });
-        } else {
-          // First click: mark start time
-          const mode = tile.dataset.mode;
-          let startMsec;
-          if (mode === "live") {
-            startMsec = Date.now();
-          } else {
-            const { getTimeline } = await import("./playback.js");
-            const tl = getTimeline();
-            startMsec = tl ? tl.getCurrent() : Date.now();
-          }
-          tile._clipStart = true;
-          tile._clipStartAt = startMsec;
-          btn.classList.add("clipping");
-          btn.title = t("wall.click_end_clip");
-          btn.innerHTML = icon("circle-dot");
-          // Live clips are wall-clock bound, so tick a visible counter.
-          // Playback clips advance with the timeline, so leave the marker
-          // static (the elapsed time isn't real seconds).
-          if (mode === "live") {
-            tile._clipTimer = setInterval(() => {
-              const sec = (Date.now() - tile._clipStartAt) / 1000;
-              btn.innerHTML = `${icon("circle-dot")} ${fmtElapsed(Math.min(sec, MAX_CLIP_SECONDS))}`;
-            }, 500);
-          }
-        }
-      }
+    if (e.target.closest("button")) return;
+    if (document.fullscreenElement === tile) {
+      document.exitFullscreen();
       return;
     }
-    if (document.fullscreenElement === tile) document.exitFullscreen();
     if (!cam.capabilities?.ptz) {
       selectCamFromTile(cam.id);
       return;
@@ -318,7 +330,7 @@ function attachTileBehavior(tile, cam) {
 
   on("dblclick", async (e) => {
     clearTimeout(tile._clickTimer);
-    if (e.target.closest("button[data-act]")) return;
+    if (e.target.closest("button")) return;
     if (!cam.capabilities?.ptz || tile.dataset.mode !== "live") return;
     const video = tile.querySelector("video");
     if (!video) return;
@@ -345,6 +357,7 @@ function attachTileBehavior(tile, cam) {
     ac.abort();
     clearTimeout(tile._clickTimer);
     if (tile._clipTimer) { clearInterval(tile._clipTimer); tile._clipTimer = null; }
+    clearTimeout(tile._clipResetTimer);
   };
 }
 
@@ -381,11 +394,9 @@ export function setTileMode(tile, cam, mode, _opts = {}) {
   if (h) { try { h.destroy(); } catch {} wallInstances.delete(cam.id); }
   revokeTileBlob(tile);
   revokeTilePoster(tile);
-  resetClipButton(tile);
-  // Drop overlays/messages left by the previous mode; the media slot is the
-  // only place this function installs a <video>.
-  for (const o of tile.querySelectorAll(".wall-buffering, .wall-gap-overlay, .wall-no-recording")) o.remove();
-  tile._loadingPlaceholder = null;
+  resetClipState(tile);
+  clearTileOverlay(cam.id);
+  setTileRetry(cam.id, null);
   let video = media.querySelector("video");
   if (video) {
     video.removeAttribute("src");
@@ -401,43 +412,38 @@ export function setTileMode(tile, cam, mode, _opts = {}) {
       // Camera is disabled: the engine never connects to it, so there is no
       // live feed (and no point hammering a dead endpoint). Show a placeholder.
       setCamStatus(cam.id, "disabled");
-      if (video) {
-        const p = makeMsg("");
-        p.innerHTML = `${icon("power")} ${t("wall.disabled")}`;
-        video.replaceWith(p);
-      }
+      setTileOverlay(cam.id, { kind: "placeholder", icon: "power", text: t("wall.disabled") });
     } else if (cam.privacy === true) {
       // Camera is in privacy: the engine has stopped recording and streaming,
       // so there is no live feed to attach. Show a placeholder instead of
       // hammering a dead MSE endpoint.
       setCamStatus(cam.id, "offline");
-      if (video) {
-        const p = makeMsg("");
-        p.innerHTML = `${icon("camera-off")} ${t("wall.privacy")}`;
-        video.replaceWith(p);
-      }
+      setTileOverlay(cam.id, { kind: "placeholder", icon: "camera-off", text: t("wall.privacy") });
     } else if (cam.live_mse) {
       const m = attachMse(cam, video);
       if (m) wallInstances.set(cam.id, withThumbGrab(cam, video, m));
-    } else if (video) {
+      else setCamStatus(cam.id, "offline");
+    } else {
       setCamStatus(cam.id, "offline");
-      video.replaceWith(makeMsg(t("no_live_stream")));
+      setTileOverlay(cam.id, { kind: "placeholder", icon: "signal-off", text: t("no_live_stream") });
     }
   }
 }
 
-// Stops any running live clip counter and restores the save button to its
-// idle look. `btn` is optional; when omitted it is looked up in the tile.
-function resetClipButton(tile, btn) {
+// Stops any running live clip counter and resets the reactive clip button to
+// its idle look. An in-flight "saving" state is left for tileAction to clear
+// when the download resolves (its loader keeps showing through a re-render).
+function resetClipState(tile) {
   if (tile._clipTimer) { clearInterval(tile._clipTimer); tile._clipTimer = null; }
+  clearTimeout(tile._clipResetTimer);
   tile._clipStart = null;
-  const b = btn || tile.querySelector('.wall-actions button[data-act="clip"]');
-  if (b) {
-    b.classList.remove("clipping");
-    b.title = t("wall.download_clip");
-    // Don't clobber the in-flight loader glyph when the button is disabled
-    // (a click that already started a download and is still mid-fetch).
-    if (!b.disabled) b.innerHTML = icon("save");
+  const id = tile.dataset.id;
+  if (id) {
+    const ui = ensureTileUi(id);
+    if (ui.clipState !== "saving") {
+      ui.clipState = "idle";
+      ui.clipElapsed = 0;
+    }
   }
 }
 
@@ -468,9 +474,10 @@ export function destroyWall() {
   for (const tile of $$("#wall .wall-tile")) {
     revokeTileBlob(tile);
     revokeTilePoster(tile);
-    resetClipButton(tile);
+    resetClipState(tile);
     clearTimeout(tile._clickTimer);
-    tile._loadingPlaceholder = null;
+      clearTileOverlay(tile.dataset.id);
+    setTileRetry(tile.dataset.id, null);
   }
   wallInstances.clear();
 }
@@ -524,6 +531,7 @@ async function applyPlayback(filtered) {
   const wall = document.getElementById("wall");
   wall.style.setProperty("--cols", cols);
   wall.style.setProperty("--tile-w", `${tilePct}%`);
+  for (const cam of filtered) ensureTileUi(cam.id);
   wallState.kind = "tiles";
   wallState.tiles = filtered;
   await tick();
@@ -626,6 +634,7 @@ export async function loadWall(mode = "live") {
     if (myGen !== wallLoadGen) return; // a newer loadWall superseded us
     teardownPlaybackTimeline();
     // WallView.svelte paints the tiles; media is attached after the render.
+    for (const cam of filtered) ensureTileUi(cam.id);
     wallState.kind = "tiles";
     wallState.tiles = filtered;
     await tick();
@@ -653,6 +662,10 @@ export function resetWall() {
   wallState.tiles = [];
   wallState.message = "";
   wallState.loadingText = "";
+  // Drop per-camera tile UI state so the next user starts muted and with no
+  // stale clip/fullscreen state.
+  for (const id of Object.keys(tileUi)) delete tileUi[id];
+  clearAllTileRetries();
 }
 
 export function initWall() {
