@@ -887,6 +887,52 @@ button.icon-btn {
    scroll container, exactly like the old DOM-rendered version. */
 .sidebar-groups { display: contents; }
 
+.sidebar-search {
+  position: sticky;
+  top: -10px;
+  z-index: 4;
+  margin: -10px -10px 0;
+  padding: 10px 10px 6px;
+  background: var(--sidebar-bg);
+  flex-shrink: 0;
+}
+.sidebar-search input {
+  padding: 8px 32px 8px 34px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--border-strong);
+}
+.sidebar-search input::-webkit-search-cancel-button { display: none; }
+.sidebar-search-icon {
+  position: absolute;
+  left: 20px;
+  top: calc(50% + 2px);
+  transform: translateY(-50%);
+  display: inline-flex;
+  color: var(--muted);
+  font-size: 15px;
+  pointer-events: none;
+}
+.sidebar-search-clear {
+  position: absolute;
+  right: 16px;
+  top: calc(50% + 2px);
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 6px;
+}
+.sidebar-search-clear:hover { color: var(--fg); background: var(--panel); }
+.sidebar-groups.filtering .loc-grip { visibility: hidden; }
+.sidebar-groups.filtering .viewer-location-header { cursor: default; }
+
 .viewer-side-scroll .viewer-status { padding: 12px; margin: 0; }
 
 /* Each location's header + its camera thumbs are wrapped in a group so the

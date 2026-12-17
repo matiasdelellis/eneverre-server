@@ -122,6 +122,7 @@ export function resetSidebar() {
   sidebarState.error = "";
   sidebarState.cams = [];
   sidebarState.activeFilter = { type: "none" };
+  sidebarState.query = "";
   for (const id of Object.keys(camStatuses)) delete camStatuses[id];
 }
 

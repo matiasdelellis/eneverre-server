@@ -5,9 +5,26 @@
   import { icon } from "../js/ui/icons.js";
   import { t } from "../js/i18n.js";
 
-  let groups = $derived(groupCameras(sidebarState.cams, sidebarState.order));
+  let query = $derived((sidebarState.query || "").trim().toLowerCase());
+  let allGroups = $derived(groupCameras(sidebarState.cams, sidebarState.order));
+  let groups = $derived(
+    query
+      ? allGroups
+          .map((g) => ({
+            ...g,
+            cams: g.cams.filter((c) =>
+              `${c.name || ""} ${c.id || ""} ${c.location || ""}`.toLowerCase().includes(query),
+            ),
+          }))
+          .filter((g) => g.cams.length)
+      : allGroups,
+  );
   let dragging = $state(null);
   let groupsEl = $state(null);
+
+  function clearQuery() {
+    sidebarState.query = "";
+  }
 
   function isCamActive(cam) {
     const f = sidebarState.activeFilter;
@@ -50,6 +67,7 @@
   // on dragend, then mirrored into the reactive order so Svelte re-renders the
   // same sequence.
   function onDragStart(e, loc) {
+    if (query) { e.preventDefault(); return; }
     dragging = loc;
     if (e.dataTransfer) {
       e.dataTransfer.effectAllowed = "move";
@@ -91,6 +109,7 @@
   }
 
   function onDragEnd() {
+    if (query) { dragging = null; return; }
     if (groupsEl) {
       const order = [...groupsEl.querySelectorAll(".viewer-location-group")]
         .map((g) => g.dataset.location)
@@ -112,7 +131,30 @@
 {:else if !sidebarState.cams.length}
   <p class="muted viewer-status">{t("sidebar.empty")}</p>
 {:else}
-  <div class="sidebar-groups" role="group" bind:this={groupsEl} ondragover={onDragOver} ondrop={onDrop}>
+  {#if !sidebarState.collapsed}
+    <div class="sidebar-search">
+      <span class="sidebar-search-icon" aria-hidden="true">{@html icon("search")}</span>
+      <input
+        type="search"
+        bind:value={sidebarState.query}
+        placeholder={t("sidebar.search")}
+        aria-label={t("sidebar.search")}
+      />
+      {#if sidebarState.query}
+        <button
+          type="button"
+          class="sidebar-search-clear"
+          title={t("sidebar.clear_filter")}
+          aria-label={t("sidebar.clear_filter")}
+          onclick={clearQuery}
+        >{@html icon("x")}</button>
+      {/if}
+    </div>
+  {/if}
+  {#if !groups.length}
+    <p class="muted viewer-status">{t("sidebar.no_match")}</p>
+  {:else}
+  <div class="sidebar-groups" class:filtering={!!query} role="group" bind:this={groupsEl} ondragover={onDragOver} ondrop={onDrop}>
     {#each groups as group (group.loc)}
       <div
         class="viewer-location-group"
@@ -124,7 +166,7 @@
           class:active={isLocActive(group)}
           data-location={group.loc}
           title={t("sidebar.filter_title", { loc: group.loc })}
-          draggable="true"
+          draggable={!query}
           role="button"
           tabindex="0"
           onclick={() => activateSidebarLocation(group.loc)}
@@ -180,4 +222,5 @@
       </div>
     {/each}
   </div>
+  {/if}
 {/if}
