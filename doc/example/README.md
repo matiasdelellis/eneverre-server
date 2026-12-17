@@ -127,8 +127,8 @@ Token lifetimes and session hygiene. Every key is optional.
    slid forward on every refresh. Default `90`. Overridden by
    `--refresh-token-ttl-days` / `ENEVERRE_REFRESH_TOKEN_TTL_DAYS`. A consumed
    refresh token replayed within 30 s is treated as a lost-response retry
-   (401, session kept); a later replay is treated as theft and revokes the
-   session.
+   (200, pair returned, session kept); a later replay is treated as theft and
+   revokes the session — including a token replayed after several rotations.
  * **cleanup_interval_minutes:** How often the background goroutine prunes
    expired token rows, so the DB doesn't accumulate dead sessions on a
    rarely-used installation. `0` (or negative) disables the ticker —

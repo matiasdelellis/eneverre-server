@@ -6,6 +6,76 @@ All notable changes to Eneverre are documented here. Versions follow
 
 ## Unreleased
 
+### Security
+
+- **Privacy is authoritative and fails closed.** The operator's manual pause
+  is now stored separately from the firmware's report: the heartbeat can add
+  a pause (camera button/app) but never resumes a camera the operator paused.
+  Only the manual intent is persisted. Enabling privacy pauses the local
+  pipeline and persists the intent even when the camera's PTZ/blackout call
+  fails (the API then answers 502 with privacy already active); disabling
+  waits for the firmware to confirm the lens is open.
+- **Refresh-token reuse detection spans the whole rotation chain.** A
+  `refresh_used` history (written atomically by a trigger on rotation) means a
+  token replayed after several rotations is still recognized as theft and
+  revokes the whole session family, not just the last `refresh_prev`.
+- **Password resets and user/camera deletions are transactional.** An admin
+  password reset now revokes the target's sessions, machine tokens and
+  approved device pairings in the same transaction; a forced self change
+  also revokes its machine tokens. Deleting a user removes tokens, service
+  tokens, ACL rows and device pairings atomically; deleting a camera removes
+  its ACL grants and events atomically (the recordings purge stays a background
+  job). A failure mid-way no longer leaves credentials behind.
+- **Push-to-talk is closed when the camera stops being available.** Privacy,
+  schedule off-hours, disable, update and delete now invalidate and close the
+  per-camera talk session, including one whose RTSP Dial is still in flight.
+- **Public APK downloads are bounded.** A per-write deadline plus a hard
+  total-download deadline replaces the unlimited `clearWriteDeadline`, and at
+  most eight downloads run concurrently (503 + Retry-After beyond that).
+- **Failed-auth throttling is enforced across IPv6 addresses and accounts.**
+  IPv6 sources are keyed by /64 instead of the full address, the per-username
+  cap applies even when each attempt comes from a fresh address, and the
+  throttle maps are hard-capped against memory exhaustion. The trade-off is
+  that an attacker can lock one username out of password login for the
+  five-minute window; existing sessions are unaffected.
+- **Log flooding and long request targets are bounded.** Access/security log
+  fields are truncated (rune-safe), request targets over 4 KiB get an explicit
+  414, and `MaxHeaderBytes` drops from Go's 1 MiB default to 64 KiB. Crash
+  report ids are masked in access logs like device pairing codes.
+- **Camera credentials no longer reach logs through the recorder/backchannel.**
+  Source URLs are logged without userinfo/query, and `url.Parse` errors are
+  sanitized before the retry/watchdog logs them.
+
+### Fixed
+
+- **Recordings, the segment index and the gap-fill cache are owner-only.**
+  New directories are created 0700 and new segment/cache files 0600 instead
+  of inheriting a permissive umask; the index DB is chmodded 0600 on open.
+- **Windows service stop no longer deadlocks.** `Execute` published its result
+  on an unbuffered channel before returning, while `svc.Run` waits for
+  `Execute` to return; every `sc stop`/shutdown hung until the SCM killed the
+  process. The result channel is buffered.
+- **Logout wins a race with token refresh.** The UI now invalidates in-flight
+  refreshes before clearing storage and sends the refresh token with the
+  logout; the server revokes the session by access token, refresh token, or the
+  refresh token just consumed by a rotation. Previously a refresh completing
+  during logout could leave the session alive and revive it on reload.
+- **Logging out releases the microphone.** A push-to-talk session left the mic
+  stream (and the browser indicator) active behind the login screen.
+- **Live MSE reconnects back off and reach "offline".** The reconnect counter
+  was reset at the start of every attempt, so a dead camera retried every 1.5s
+  forever and the "connection lost / Retry" state was unreachable.
+- **Playback no longer leaves a live MSE handle under a VOD tile.** Tiles
+  without a recording at the initial cursor stayed live; when the cursor
+  reached a recording, the MSE latency loop and error handler fought hls.js
+  on the same `<video>`.
+- **Live MSE is hardened for Safari/iOS and long-running sessions.** The
+  player uses `ManagedMediaSource` where available (Safari iOS 17+), caps its
+  pending append queue at 8 MiB instead of growing without bound, ignores
+  stale `updateend`/`SourceBuffer` errors from a torn-down connection, and
+  avoids `playbackRate` changes on WebKit in favour of seeking when far
+  behind.
+
 ### Build
 
 - The web UI source moved to `ui/`. Vite builds it into `go/static/`, which is

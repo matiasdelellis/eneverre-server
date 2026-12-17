@@ -532,10 +532,13 @@ see request query strings and the more verbose media-engine traces
   same row** — the session list grows per login, never per refresh. The
   immediately consumed token is kept in `refresh_prev`: replaying it within
   30 s is treated as a lost-response retry (200 with the pair that rotation
-  already minted, no new rotation), later replay is
-  treated as theft and deletes the row (`refresh_token_reuse` in the security
-  log). Lookups never cross columns: `VerifyBearer` matches `WHERE token = ?`,
-  refresh matches `WHERE refresh_token = ?`, so the two are not interchangeable.
+  already minted, no new rotation), later replay is treated as theft and
+  deletes the row (`refresh_token_reuse` in the security log). Every consumed
+  token is also recorded in `refresh_used` by a trigger on the rotation, so a
+  replay after several rotations — when `refresh_prev` already names a newer
+  token — still revokes the whole session family. Lookups never cross columns:
+  `VerifyBearer` matches `WHERE token = ?`, refresh matches
+  `WHERE refresh_token = ?`, so the two are not interchangeable.
 - **Roles and capabilities.** `users.role` is `admin` (everything), `user`
   (live, playback, PTZ, privacy, talk), `viewer` (live and events, **never
   playback**) or `monitor` (status and metrics only). `auth.CurrentUser.Can`
@@ -613,8 +616,10 @@ see request query strings and the more verbose media-engine traces
   those cameras already parked, so a restart never connects a paused camera
   while the heartbeat is in flight. `App.SetInitialPrivacy` seeds the API map
   from the same rows, and the slow heartbeat (`seedHeartbeatFor`, concurrent,
-  best-effort) refreshes both directions afterwards; an unreachable camera
-  keeps its persisted value.
+  best-effort) can **add** a pause reported by the firmware but never clears
+  the operator's manual intent: `App.privacy` is the effective state
+  (`privacyManual || firmware`), while `cameras.privacy_on` persists only the
+  manual decision. An unreachable camera keeps its persisted value.
   On thingino cameras privacy additionally drives the firmware lens blackout and
   moves the PTZ to `privacy_x`/`privacy_y` on enable, back to `home_x`/`home_y`
   on disable (`home_x/y` and `privacy_x/y` default to `-1` → no auto-move).

@@ -285,8 +285,9 @@ paths:
         forward. Password and device (TV) sessions can both renew. A consumed
         refresh token replayed within 30 s is treated as a lost-response retry
         (200 with the pair that rotation already minted, without rotating
-        again); a later replay is treated as theft and revokes the
-        whole session.
+        again). Any later replay is treated as theft and revokes the whole
+        session family — including tokens consumed by earlier rotations, not
+        only the immediately previous one.
       security: []
       requestBody:
         required: true
@@ -331,7 +332,21 @@ paths:
   /api/auth/logout:
     post:
       summary: Log out the current session
-      description: Revokes the presented Bearer token.
+      description: |
+        Revokes the session named by the Bearer token. The optional body lets a
+        client finish a logout that raced a token refresh: if the access token
+        was already rotated, the refresh token (or the one the rotation just
+        consumed) still identifies the session. The call is idempotent.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refresh_token:
+                  type: string
+                  description: The session's refresh token (optional compatibility aid).
       responses:
         '200':
           description: Logged out
@@ -341,6 +356,8 @@ paths:
                 $ref: '#/components/schemas/Message'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Machine (service) tokens cannot perform this action
 
   /api/cameras:
     get:
@@ -940,6 +957,14 @@ paths:
         for every camera whose `capabilities.privacy` is true (INI `privacy` key,
         default true); cameras with `privacy = false` are always-on and return
         404 here.
+
+        Enabling is **fail-closed**: the local pipeline is paused and the
+        manual intent persisted even when the camera firmware (PTZ move or
+        lens blackout) fails; the response is then `502`, but privacy is
+        already active at the NVR. Disabling only takes effect after the
+        firmware confirms the lens is open (a failed disable leaves privacy
+        on). A firmware privacy report read by the heartbeat can add a pause,
+        but never clears the operator's manual state.
       parameters:
         - $ref: '#/components/parameters/camera_id'
         - name: enable
@@ -1895,13 +1920,18 @@ paths:
   /api/users/me/password:
     put:
       summary: Change my password
+      description: |
+        Changes the caller's password and revokes every other session. Keeping
+        the caller signed in is intentional; a forced change
+        (`must_change_password`) also revokes machine tokens linked to the
+        account, since that path is a reset-like event.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [new_password]
+              required: [current_password, new_password]
               properties:
                 current_password:
                   type: string
@@ -2087,6 +2117,10 @@ paths:
   /api/users/{username}/password:
     put:
       summary: Reset a user's password (admin)
+      description: |
+        Resets the target user's password. Revokes all of their sessions,
+        machine tokens (service tokens) and approved device pairings;
+        camera ACL grants are kept. This is the incident-response reset path.
       parameters:
         - $ref: '#/components/parameters/username'
       requestBody:

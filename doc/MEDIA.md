@@ -68,6 +68,11 @@ feeds the live MSE broadcast / RTSP relay until privacy is turned off (which
 reconnects with a fresh session). While paused, `/api/cameras` withholds the
 camera's `live_mse` and `rtsp` URLs. On thingino cameras privacy additionally
 drives the firmware lens blackout and moves a PTZ to/from its privacy position.
+The operator's manual pause is **authoritative and persisted**; a firmware-side
+privacy report (the camera's button or app) can add a pause but never resumes a
+camera the operator paused. Enabling is fail-closed: if the firmware blackout
+or PTZ call fails, the local pipeline is still paused and the endpoint answers
+`502` with privacy already active.
 
 Privacy is offered for every camera by default; set `privacy = false` in the
 camera INI to mark an **always-on** camera that must never be paused (no privacy

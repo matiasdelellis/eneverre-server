@@ -274,7 +274,10 @@ Clients renew with `POST /api/auth/refresh` (`{"refresh_token": "..."}`), which
 rotates both secrets and slides both expiries **in place on the same row** — so
 the session count tracks logins, not refreshes. The consumed token is kept in
 `refresh_prev`: a replay within 30 s is a lost-response retry (answered with
-the pair already minted, no new rotation); a later replay revokes the row as theft. Device-login (TV) sessions get
+the pair already minted, no new rotation); a later replay revokes the row as
+theft. A trigger also appends every consumed token to `refresh_used`, so a
+replay after several rotations (when `refresh_prev` is newer) revokes the whole
+session family too. Device-login (TV) sessions get
 the same access + refresh pair, but the token carries the user's current role
 (admin is clamped to ordinary `user`) and never grants administration; older
 TVs that ignore the new refresh fields keep re-pairing, new ones renew like a
