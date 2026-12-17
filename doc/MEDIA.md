@@ -315,6 +315,8 @@ rtsp_address     = :8554       ; RTSP relay listen address
 transport        = auto        ; source transport: auto (default) | tcp | udp
 ;udp_read_buffer_size  = 0     ; RTSP UDP input socket buffer (0 = OS default)
 ;udp_write_buffer_size = 0     ; RTSP UDP relay output socket buffer (0 = OS default)
+;gop_cache        = true       ; replay cached current GOP to new RTSP readers (fast join)
+;gop_cache_max_bytes = 8M      ; raw-RTP GOP cache bound per camera (K/M/G, base 1024)
 ```
 
 The built-in `record_path` keeps the historical form without `%z` for existing
@@ -378,6 +380,20 @@ server-only key as the HTTP media grants (`media_auth_key`). The token:
 - is not valid for another camera, HTTP media, HLS or the clips API;
 - is validated on DESCRIBE/SETUP only (not per RTP packet);
 - never appears in the relay's security log (only the camera id is logged).
+
+**Fast RTSP joins ("GOP cache").** With `[media] gop_cache = true` (default),
+the relay keeps the raw RTP packets of each camera's current GOP (from the last
+video keyframe, across all tracks) up to `gop_cache_max_bytes` (default 8 MiB)
+and 2048 packets. On an authorized `PLAY`, it queues that cached GOP to the new
+reader's session before live forwarding, so a player that would otherwise wait
+up to one camera GOP for the next IDR (for example a camera that ignores RTCP
+PLI/FIR) starts decoding from the cached keyframe immediately. Packets that
+arrive before gortsplib marks the new reader active are delivered to that
+session directly, so the replay-to-live boundary has no gap or duplicate. The
+cache is reset at every keyframe; if a GOP exceeds a bound it is discarded
+until the next keyframe (live continues unaffected). The cache is part of the
+same relay feature: `relay = false` or per-camera `relay = false` disables it,
+and `gop_cache = false` keeps the relay without the extra memory.
 
 The RTSP relay is plain RTSP over TCP (interleaved RTP), not RTSPS: VLC
 3.0.24 cannot open `rtsps://`, and GStreamer's RTSPS path requires SRTP/MIKEY

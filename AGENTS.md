@@ -383,7 +383,13 @@ All code lives under `go/` (module `eneverre`).
     `rtsp://host:port/<camera-id>/<exp>.<sig>`; `Relay.Authorize` validates
     the HMAC path token on DESCRIBE/SETUP and maps it to the camera id. No
     re-encode — same codec, sub-second latency. `OnReaderPlay` fires on an
-    authorized reader's PLAY and asks the recorder for a fresh keyframe.
+    authorized reader's PLAY and asks the recorder for a fresh keyframe. With
+    `[media] gop_cache = true` (default, bounded by `gop_cache_max_bytes`,
+    default 8 MiB, and 2048 packets), it also caches the current raw-RTP GOP
+    (video + audio, H264/H265 keyframe detection) per camera and replays it to
+    a new reader in `OnPlay`, bridging any packets that arrive before the
+    reader is marked active; cameras that ignore RTCP PLI/FIR (e.g. Tapo)
+    still start on an IDR. See `doc/MEDIA.md` → Fast RTSP joins.
   - `live` — chunked-HTTP fMP4 broadcaster: reads the recorder's RTP,
     remuxes to CMAF fMP4 on the fly, and serves
     `…/live/info` (codec string) and `…/live/stream` (init + parts) for

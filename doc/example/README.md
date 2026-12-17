@@ -245,6 +245,8 @@ are ANDed, so a camera can opt out but never opt back in.
 ;transport        = auto       ; auto | tcp | udp
 ;udp_read_buffer_size  = 0     ; OS socket buffer for RTSP UDP input (0 = OS default)
 ;udp_write_buffer_size = 0     ; OS socket buffer for RTSP UDP relay output (0 = default)
+;gop_cache        = true       ; replay current GOP to new RTSP readers (fast join)
+;gop_cache_max_bytes = 8M      ; per-camera raw-RTP GOP cache cap (K/M/G, base 1024)
 ;gap_message      = NO RECORDING  ; caption burned into gap-fill black frames; {start}/{end}/{date} per gap
 ;gap_time_format  = 2006-01-02 15:04:05  ; Go layout for gap {start}/{end} placeholders
 ;gap_timezone     = utc            ; utc | local (gap placeholder times)
@@ -325,6 +327,14 @@ overridable per camera:
    `transport = udp`/`auto` so a burst between reads does not overflow the
    kernel queue; raise the write size when many relay readers share a
    high-bitrate stream. Both apply to the recorder and the RTSP relay.
+ * **gop_cache / gop_cache_max_bytes:** When `gop_cache = true` (default), the
+   RTSP relay caches the current raw-RTP GOP (video + audio, from the last
+   keyframe) per camera and replays it to a new reader on `PLAY`, so the
+   reader starts on an IDR even if the camera ignores RTCP PLI/FIR. The cache
+   is bounded by `gop_cache_max_bytes` (default `8M`) and 2048 RTP packets; if
+   a GOP exceeds either bound the cache is discarded until the next keyframe,
+   and the reader falls back to the live stream. Set `gop_cache = false` to
+   disable the cache and its memory use.
  * **transport:** RTSP source transport: `auto` (default — UDP with TCP
    fallback), `tcp` (reliable, cleanest on lossy or distant links), or `udp`.
    Overridable per camera.

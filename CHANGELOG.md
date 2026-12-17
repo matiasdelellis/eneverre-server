@@ -8,6 +8,15 @@ All notable changes to Eneverre are documented here. Versions follow
 
 ### Added
 
+- **RTSP relay readers start immediately from a cached GOP.** The relay now
+  caches each camera's current raw-RTP GOP (video + audio, up to 8 MiB / 2048
+  packets, configurable with `[media] gop_cache` and `gop_cache_max_bytes`)
+  and replays it to a new RTSP reader on `PLAY`. Cameras that ignore RTCP
+  PLI/FIR (such as Tapo) no longer make Android clients wait for the next
+  scheduled keyframe; packets arriving before the reader is active are bridged
+  directly to the session so the cached-to-live boundary has no gap or
+  duplicate. Live MSE already had a GOP buffer; this brings the same fast join
+  to the RTSP relay.
 - **Gap-fill captions can show the missing range's date/time.** `[media]
   gap_message` supports `{start}`, `{end}` and `{date}` placeholders expanded
   once per gap using `gap_time_format` (Go layout) and `gap_timezone` (`utc`

@@ -13,6 +13,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bluenviron/gortsplib/v5"
 	"github.com/bluenviron/gortsplib/v5/pkg/base"
@@ -21,6 +22,22 @@ import (
 	"github.com/bluenviron/gortsplib/v5/pkg/liberrors"
 	"github.com/pion/rtp"
 )
+
+// relayWriteQueueSize is a power-of-two gortsplib Server write-queue size.
+// The default (256 packets) is smaller than a full 2 s GOP, so an uncached
+// replay or the first burst to a new reader would overflow the queue. 4096
+// fits maxGOPCachePackets (2048) plus live packets while the writer starts.
+const relayWriteQueueSize = 4096
+
+type pendingReader struct {
+	allowed map[*description.Media]struct{}
+}
+
+type relaySource struct {
+	stream  *gortsplib.ServerStream
+	gop     *gopCache
+	pending map[*gortsplib.ServerSession]pendingReader
+}
 
 // Relay is an RTSP server that republishes many live sources to many readers,
 // one path per source.
@@ -31,6 +48,12 @@ type Relay struct {
 	// high-bitrate stream.
 	UDPReadBufferSize  int
 	UDPWriteBufferSize int
+	// GOPCache enables replaying the camera's current GOP to a new RTSP reader
+	// (see WritePacketRTP / OnPlay). Default false in a zero Relay; the engine
+	// sets it from [media]. GOPCacheMaxBytes bounds the cache per camera
+	// (0 = 8 MiB).
+	GOPCache         bool
+	GOPCacheMaxBytes int
 	// Authorize, when set, validates the request path and returns the stream
 	// path (camera id). The expected public form is <id>/<exp>.<sig>. A nil
 	// callback leaves the relay open (tests/integrated trusted setups).
@@ -47,8 +70,8 @@ type Relay struct {
 	Logf         func(string, ...any)
 
 	srv     *gortsplib.Server
-	mu      sync.RWMutex
-	streams map[string]*gortsplib.ServerStream // path -> stream
+	mu      sync.Mutex
+	sources map[string]*relaySource
 }
 
 // Initialize starts the RTSP server.
@@ -56,12 +79,13 @@ func (r *Relay) Initialize() error {
 	if r.Logf == nil {
 		r.Logf = func(string, ...any) {}
 	}
-	r.streams = map[string]*gortsplib.ServerStream{}
+	r.sources = map[string]*relaySource{}
 	r.srv = &gortsplib.Server{
 		Handler:            r,
 		RTSPAddress:        r.Address,
 		UDPReadBufferSize:  r.UDPReadBufferSize,
 		UDPWriteBufferSize: r.UDPWriteBufferSize,
+		WriteQueueSize:     relayWriteQueueSize,
 	}
 	if err := r.srv.Start(); err != nil {
 		return err
@@ -70,16 +94,16 @@ func (r *Relay) Initialize() error {
 	if r.Authorize != nil {
 		auth = "signed path token"
 	}
-	r.Logf("RTSP relay listening on %s (%s)", r.Address, auth)
+	r.Logf("RTSP relay listening on %s (%s, gop_cache=%v)", r.Address, auth, r.GOPCache)
 	return nil
 }
 
 // Close stops the server and drops all streams.
 func (r *Relay) Close() {
 	r.mu.Lock()
-	for p, st := range r.streams {
-		st.Close()
-		delete(r.streams, p)
+	for p, src := range r.sources {
+		src.stream.Close()
+		delete(r.sources, p)
 	}
 	r.mu.Unlock()
 	if r.srv != nil {
@@ -94,16 +118,23 @@ func (r *Relay) SetSource(path string, desc *description.Session) error {
 	promoteH264PacketizationMode(desc)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if st := r.streams[path]; st != nil {
-		st.Close()
-		delete(r.streams, path)
+	if old := r.sources[path]; old != nil {
+		old.stream.Close()
+		delete(r.sources, path)
 	}
 	st := &gortsplib.ServerStream{Server: r.srv, Desc: desc}
 	if err := st.Initialize(); err != nil {
 		return err
 	}
-	r.streams[path] = st
-	r.Logf("live source ready: %s (%d media(s))", path, len(desc.Medias))
+	src := &relaySource{stream: st}
+	if r.GOPCache {
+		src.gop = newGOPCache(desc, r.GOPCacheMaxBytes)
+		if src.gop != nil {
+			src.pending = make(map[*gortsplib.ServerSession]pendingReader)
+		}
+	}
+	r.sources[path] = src
+	r.Logf("live source ready: %s (%d media(s), gop_cache=%v)", path, len(desc.Medias), src.gop != nil)
 	return nil
 }
 
@@ -139,28 +170,128 @@ func (r *Relay) ClearSource(path string) {
 	path = normalize(path)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if st := r.streams[path]; st != nil {
-		st.Close()
-		delete(r.streams, path)
+	if src := r.sources[path]; src != nil {
+		src.stream.Close()
+		delete(r.sources, path)
 	}
 }
 
-// WritePacketRTP forwards one packet to readers of a path. No-op when there is
-// no source for it.
+// WritePacketRTP forwards one packet to readers of a path. When the GOP cache
+// is enabled it also updates the cached GOP. A reader that was just replayed
+// the cached GOP may not be marked active by gortsplib yet (OnPlay runs before
+// the reader activation); such pending readers receive the packet directly so
+// no packet falls into the replay-to-live gap. The caller must hold no Relay
+// locks.
 func (r *Relay) WritePacketRTP(path string, media *description.Media, pkt *rtp.Packet) {
 	path = normalize(path)
-	r.mu.RLock()
-	st := r.streams[path]
-	r.mu.RUnlock()
-	if st != nil {
-		st.WritePacketRTP(media, pkt) //nolint:errcheck
+	r.mu.Lock()
+	src := r.sources[path]
+	if src == nil {
+		r.mu.Unlock()
+		return
 	}
+	if src.gop != nil {
+		src.gop.observe(media, pkt, r.Logf)
+	}
+	if len(src.pending) == 0 {
+		st := src.stream
+		r.mu.Unlock()
+		_ = st.WritePacketRTP(media, pkt)
+		return
+	}
+
+	type pendingCheck struct {
+		sess    *gortsplib.ServerSession
+		before  uint64
+		allowed bool
+	}
+	checks := make([]pendingCheck, 0, len(src.pending))
+	for sess, pr := range src.pending {
+		_, ok := pr.allowed[media]
+		var before uint64
+		if ok {
+			before = sessionOutboundRTP(sess)
+		}
+		checks = append(checks, pendingCheck{sess: sess, before: before, allowed: ok})
+	}
+	_ = src.stream.WritePacketRTP(media, pkt)
+	ntp := time.Now()
+	for _, c := range checks {
+		if !c.allowed {
+			continue
+		}
+		if sessionOutboundRTP(c.sess) > c.before {
+			delete(src.pending, c.sess)
+			continue
+		}
+		cp := *pkt
+		_ = c.sess.WritePacketRTPWithNTP(media, &cp, ntp)
+	}
+	r.mu.Unlock()
 }
 
-func (r *Relay) stream(path string) *gortsplib.ServerStream {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.streams[normalize(path)]
+func sessionOutboundRTP(s *gortsplib.ServerSession) uint64 {
+	st := s.Stats()
+	if st == nil {
+		return 0
+	}
+	return st.OutboundRTPPackets
+}
+
+func (r *Relay) source(path string) *relaySource {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sources[normalize(path)]
+}
+
+// replayCachedGOP queues the current GOP to sess before live delivery starts.
+// It returns true when a cached GOP was queued; the caller then registers sess
+// as pending so live packets that arrive before gortsplib marks the reader
+// active are queued directly after the cached GOP.
+func (r *Relay) replayCachedGOP(path string, sess *gortsplib.ServerSession) bool {
+	if sess == nil || sess.State() == gortsplib.ServerSessionStatePlay {
+		return false
+	}
+	allowed := make(map[*description.Media]struct{})
+	for _, m := range sess.Medias() {
+		allowed[m] = struct{}{}
+	}
+	if len(allowed) == 0 {
+		return false
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	src := r.sources[path]
+	if src == nil || src.gop == nil || !src.gop.valid || len(src.gop.entries) == 0 {
+		return false
+	}
+	start := time.Now()
+	ntp := start
+	sent := 0
+	var firstErr error
+	for _, e := range src.gop.entries {
+		if _, ok := allowed[e.media]; !ok {
+			continue
+		}
+		pkt := e.pkt
+		if err := sess.WritePacketRTPWithNTP(e.media, &pkt, ntp); err != nil {
+			firstErr = err
+			break
+		}
+		sent++
+	}
+	if sent == 0 {
+		return false
+	}
+	if firstErr != nil {
+		r.Logf("live relay %s: GOP replay stopped after %d packets: %v", path, sent, firstErr)
+		return false
+	}
+	src.pending[sess] = pendingReader{allowed: allowed}
+	r.Logf("live relay %s: replayed %d cached RTP packets in %s",
+		path, sent, time.Since(start).Round(time.Millisecond))
+	return true
 }
 
 // authorize validates the request path and returns the camera stream path.
@@ -222,8 +353,15 @@ func (r *Relay) OnConnClose(_ *gortsplib.ServerHandlerOnConnCloseCtx) {}
 // OnSessionOpen implements the handler.
 func (r *Relay) OnSessionOpen(_ *gortsplib.ServerHandlerOnSessionOpenCtx) {}
 
-// OnSessionClose implements the handler.
-func (r *Relay) OnSessionClose(_ *gortsplib.ServerHandlerOnSessionCloseCtx) {}
+// OnSessionClose implements the handler. Drop a pending replay so a closed
+// session cannot be written to by the live fallback.
+func (r *Relay) OnSessionClose(ctx *gortsplib.ServerHandlerOnSessionCloseCtx) {
+	r.mu.Lock()
+	for _, src := range r.sources {
+		delete(src.pending, ctx.Session)
+	}
+	r.mu.Unlock()
+}
 
 // OnDescribe implements the handler.
 func (r *Relay) OnDescribe(ctx *gortsplib.ServerHandlerOnDescribeCtx) (
@@ -233,11 +371,11 @@ func (r *Relay) OnDescribe(ctx *gortsplib.ServerHandlerOnDescribeCtx) (
 	if !ok {
 		return &base.Response{StatusCode: base.StatusUnauthorized}, nil, liberrors.ErrServerAuth{}
 	}
-	st := r.stream(streamPath)
-	if st == nil {
+	src := r.source(streamPath)
+	if src == nil {
 		return &base.Response{StatusCode: base.StatusNotFound}, nil, nil
 	}
-	return &base.Response{StatusCode: base.StatusOK}, st, nil
+	return &base.Response{StatusCode: base.StatusOK}, src.stream, nil
 }
 
 // OnSetup implements the handler.
@@ -248,11 +386,11 @@ func (r *Relay) OnSetup(ctx *gortsplib.ServerHandlerOnSetupCtx) (
 	if !ok {
 		return &base.Response{StatusCode: base.StatusUnauthorized}, nil, liberrors.ErrServerAuth{}
 	}
-	st := r.stream(streamPath)
-	if st == nil {
+	src := r.source(streamPath)
+	if src == nil {
 		return &base.Response{StatusCode: base.StatusNotFound}, nil, nil
 	}
-	return &base.Response{StatusCode: base.StatusOK}, st, nil
+	return &base.Response{StatusCode: base.StatusOK}, src.stream, nil
 }
 
 // OnPlay implements the handler.
@@ -261,9 +399,12 @@ func (r *Relay) OnPlay(ctx *gortsplib.ServerHandlerOnPlayCtx) (*base.Response, e
 	if !ok {
 		return &base.Response{StatusCode: base.StatusUnauthorized}, liberrors.ErrServerAuth{}
 	}
-	if r.stream(streamPath) == nil {
+	if r.source(streamPath) == nil {
 		return &base.Response{StatusCode: base.StatusNotFound}, nil
 	}
+	// Queue the current GOP first: the new reader then starts decoding from
+	// its IDR instead of waiting for the camera's next scheduled keyframe.
+	r.replayCachedGOP(streamPath, ctx.Session)
 	if r.OnReaderPlay != nil {
 		r.OnReaderPlay(streamPath)
 	}

@@ -327,3 +327,25 @@ func TestOptionsUDPBufferSizes(t *testing.T) {
 		t.Errorf("invalid value = %d, want 0", got)
 	}
 }
+
+func TestOptionsDisablesGOPCacheAndBoundsIt(t *testing.T) {
+	const def = 8 << 20
+	o := OptionsFromSection(config.Section{}, "")
+	if !o.GOPCache || o.GOPCacheMaxBytes != def {
+		t.Fatalf("GOP cache defaults = %v/%d, want true/%d", o.GOPCache, o.GOPCacheMaxBytes, def)
+	}
+	o = OptionsFromSection(config.Section{
+		"gop_cache":           "false",
+		"gop_cache_max_bytes": "4M",
+	}, "")
+	if o.GOPCache || o.GOPCacheMaxBytes != 4<<20 {
+		t.Fatalf("GOP cache options = %v/%d, want false/4MiB", o.GOPCache, o.GOPCacheMaxBytes)
+	}
+	// Invalid size falls back to the default; explicit 0 also falls back.
+	for _, raw := range []string{"bogus", "0"} {
+		o = OptionsFromSection(config.Section{"gop_cache_max_bytes": raw}, "")
+		if o.GOPCacheMaxBytes != def {
+			t.Errorf("gop_cache_max_bytes=%q -> %d, want default %d", raw, o.GOPCacheMaxBytes, def)
+		}
+	}
+}

@@ -87,6 +87,11 @@ type Options struct {
 	// rtspUDPReadBufferSize); the relay uses the write side to fan RTP out.
 	UDPReadBufferSize  int
 	UDPWriteBufferSize int
+	// Per-camera GOP cache for RTSP readers: replay the camera's current GOP
+	// to a new reader so it renders immediately even when the camera ignores
+	// RTCP PLI/FIR (e.g. Tapo), and bound the cached raw RTP per camera.
+	GOPCache         bool // default true; from [media] gop_cache
+	GOPCacheMaxBytes int  // default 8 MiB; from [media] gop_cache_max_bytes
 	// RelayAuthorize validates a relay path (<camera-id>/<exp>.<sig>) and
 	// returns the camera id used to find the stream. Nil leaves the relay open
 	// (tests/integrated trusted setups).
@@ -105,15 +110,17 @@ type Options struct {
 // RTSP relay according to their per-camera mse/relay flags.
 func DefaultOptions() Options {
 	return Options{
-		MSEEnabled:    true,
-		RelayEnabled:  true,
-		RecordEnabled: true,
-		MaxPartSize:   50 * 1024 * 1024,
-		Retain:        7 * 24 * time.Hour,
-		MinFreeBytes:  1 << 30, // 1 GiB; force-purge oldest recordings below this
-		RTSPAddress:   ":8554",
-		Transport:     "auto",
-		DTSFromPTS:    true,
+		MSEEnabled:       true,
+		RelayEnabled:     true,
+		RecordEnabled:    true,
+		MaxPartSize:      50 * 1024 * 1024,
+		Retain:           7 * 24 * time.Hour,
+		MinFreeBytes:     1 << 30, // 1 GiB; force-purge oldest recordings below this
+		RTSPAddress:      ":8554",
+		Transport:        "auto",
+		DTSFromPTS:       true,
+		GOPCache:         true,
+		GOPCacheMaxBytes: liverelay.DefaultGOPCacheMaxBytes,
 	}
 }
 
@@ -152,6 +159,11 @@ func OptionsFromSection(sec config.Section, dataDir string) Options {
 	o.Transport = sec.Get("transport", "auto")
 	o.UDPReadBufferSize = intSizeOr("udp_read_buffer_size", sec.Get("udp_read_buffer_size", ""), 0)
 	o.UDPWriteBufferSize = intSizeOr("udp_write_buffer_size", sec.Get("udp_write_buffer_size", ""), 0)
+	o.GOPCache = sec.GetBool("gop_cache", true)
+	o.GOPCacheMaxBytes = intSizeOr("gop_cache_max_bytes", sec.Get("gop_cache_max_bytes", ""), liverelay.DefaultGOPCacheMaxBytes)
+	if o.GOPCacheMaxBytes <= 0 {
+		o.GOPCacheMaxBytes = liverelay.DefaultGOPCacheMaxBytes
+	}
 	return o
 }
 
@@ -391,6 +403,8 @@ func New(opts Options) (*Engine, error) {
 			Address:            opts.RTSPAddress,
 			UDPReadBufferSize:  opts.UDPReadBufferSize,
 			UDPWriteBufferSize: opts.UDPWriteBufferSize,
+			GOPCache:           opts.GOPCache,
+			GOPCacheMaxBytes:   opts.GOPCacheMaxBytes,
 			Authorize:          opts.RelayAuthorize,
 			OnAuthFailure:      opts.RelayAuthFailure,
 			Logf:               func(f string, a ...any) { slog.Debug("media/relay: " + fmt.Sprintf(f, a...)) },

@@ -52,8 +52,8 @@ func TestOnPlayRequestsKeyframe(t *testing.T) {
 			}
 			return cam, true
 		},
-		streams: map[string]*gortsplib.ServerStream{
-			"jardin": {},
+		sources: map[string]*relaySource{
+			"jardin": {stream: &gortsplib.ServerStream{}},
 		},
 	}
 	var played []string
