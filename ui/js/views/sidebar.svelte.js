@@ -35,7 +35,9 @@ export function setLocationOrder(order) {
 export function groupCameras(cams, order) {
   const byLoc = new Map();
   for (const cam of cams) {
-    const loc = cam.location || "Other";
+    // Unassigned cameras use "" as the stable group key/filter value; the
+    // display label ("Other" / "Sin ubicación") is applied only for rendering.
+    const loc = cam.location || "";
     if (!byLoc.has(loc)) byLoc.set(loc, []);
     byLoc.get(loc).push(cam);
   }

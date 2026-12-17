@@ -123,7 +123,9 @@ function parseUrlState() {
   const loc = (params.get("loc") || "").trim();
   let filter = { type: "all" };
   if (cam) filter = { type: "cam", value: cam };
-  else if (loc) filter = { type: "loc", value: loc };
+  // `?loc=` (empty value) is the unassigned-cameras group; distinguish it
+  // from an absent param with has().
+  else if (params.has("loc")) filter = { type: "loc", value: loc };
   let t = null;
   const tRaw = (params.get("t") || "").trim();
   if (tRaw) {

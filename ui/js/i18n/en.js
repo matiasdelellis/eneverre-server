@@ -39,6 +39,7 @@ export default {
   "sidebar.disabled": "Disabled — not connecting, recording or streaming",
   "sidebar.connecting": "Connecting…",
   "sidebar.filter_title": "Filter wall to {loc} — drag to reorder",
+  "sidebar.other": "Other",
   "sidebar.search": "Filter cameras…",
   "sidebar.clear_filter": "Clear filter",
   "sidebar.no_match": "No cameras match the filter.",

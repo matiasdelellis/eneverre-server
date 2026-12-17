@@ -5,6 +5,10 @@
   import { icon } from "../js/ui/icons.js";
   import { t } from "../js/i18n.js";
 
+  function locationLabel(loc) {
+    return loc || t("sidebar.other");
+  }
+
   let query = $derived((sidebarState.query || "").trim().toLowerCase());
   let allGroups = $derived(groupCameras(sidebarState.cams, sidebarState.order));
   let groups = $derived(
@@ -13,7 +17,7 @@
           .map((g) => ({
             ...g,
             cams: g.cams.filter((c) =>
-              `${c.name || ""} ${c.id || ""} ${c.location || ""}`.toLowerCase().includes(query),
+              `${c.name || ""} ${c.id || ""} ${locationLabel(c.location)}`.toLowerCase().includes(query),
             ),
           }))
           .filter((g) => g.cams.length)
@@ -91,7 +95,7 @@
   }
 
   function onDragOver(e) {
-    if (!dragging) return;
+    if (dragging === null) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
     const container = groupsEl;
@@ -172,7 +176,7 @@
           class="viewer-location-header"
           class:active={isLocActive(group)}
           data-location={group.loc}
-          title={t("sidebar.filter_title", { loc: group.loc })}
+          title={t("sidebar.filter_title", { loc: locationLabel(group.loc) })}
           draggable={!query}
           role="button"
           tabindex="0"
@@ -184,7 +188,7 @@
         >
           <span class="loc-grip" aria-hidden="true">{@html icon("grip-vertical")}</span>
           <span class="loc-icon" aria-hidden="true">{@html icon("layout-grid")}</span>
-          <span class="loc-text">{group.loc}</span>
+          <span class="loc-text">{locationLabel(group.loc)}</span>
         </div>
         {#each group.cams as cam (cam.id)}
           <div

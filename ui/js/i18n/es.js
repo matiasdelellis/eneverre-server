@@ -39,6 +39,7 @@ export default {
   "sidebar.disabled": "Deshabilitada — sin conectar, grabar ni transmitir",
   "sidebar.connecting": "Conectando…",
   "sidebar.filter_title": "Filtrar muro por {loc} — arrastrá para reordenar",
+  "sidebar.other": "Sin ubicación",
   "sidebar.search": "Filtrar cámaras…",
   "sidebar.clear_filter": "Limpiar filtro",
   "sidebar.no_match": "Ninguna cámara coincide con el filtro.",

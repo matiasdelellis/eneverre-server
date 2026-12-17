@@ -623,8 +623,9 @@ export async function loadWall(mode = "live") {
     const filter = getState().wallFilter;
     let msg;
     if (filter.type === "cam") msg = t("wall.camera_not_found");
-    else if (filter.type === "loc") msg = t("wall.no_cameras_in", { loc: filter.value });
-    else msg = t("wall.no_match");
+    else if (filter.type === "loc") {
+      msg = t("wall.no_cameras_in", { loc: filter.value || t("sidebar.other") });
+    } else msg = t("wall.no_match");
     wallState.kind = "no-match";
     wallState.message = msg;
     wallState.tiles = [];
@@ -772,8 +773,7 @@ export function initWall() {
         return;
       }
       const cam = (camerasCache || []).find((c) => c.id === wallFilter.value);
-      const loc = cam && cam.location;
-      setWallFilter(loc ? { type: "loc", value: loc } : { type: "all" });
+      setWallFilter(cam ? { type: "loc", value: cam.location || "" } : { type: "all" });
       e.preventDefault();
     } else if (wallFilter.type === "loc") {
       setWallFilter({ type: "all" });
