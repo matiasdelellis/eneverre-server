@@ -20,6 +20,11 @@ See [`doc/MEDIA.md`](../MEDIA.md) for the engine as it stands.
 > That verdict applies to this document too, and more strongly — MoQ
 > costs more than WebRTC for the same benefit. Anything below stands as
 > analysis, not as a case for doing the work.
+>
+> **Audio update (2026-12).** The "audio on G711-only cameras" gain
+> listed below is also historical: the recorder now transcodes
+> G.711/G.722 to AAC-LC for fMP4, so live MSE already has sound for
+> those cameras. The latency verdict is unchanged.
 
 ## Why this is on the table
 

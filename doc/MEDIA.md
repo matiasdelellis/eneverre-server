@@ -93,7 +93,7 @@ live-only (no index, `/recordings/*` answer 404); the retention cleaner
 For every camera that has a `source` RTSP URL, the engine:
 
 1. **Records** the stream to fragmented-MP4 segments on disk (H264 or H265 video
-   + optional AAC/G711 audio), cataloging each segment in a shared SQLite index —
+   + optional AAC/G711/G722 audio), cataloging each segment in a shared SQLite index —
    the same layout MediaMTX wrote (including the `mtxi` box for gapless
    concatenation on playback).
 2. **Relays** the live stream over RTSP (`rtsp://…:8554/<id>/<exp>.<sig>`) as a
@@ -139,6 +139,13 @@ what happened), so it is kept, and the outage never becomes a stretched sample:
   while the video stays down. Meanwhile `/api/status` reports the camera as
   `audio_only` (and `connected: false`, `recording: true`); the admin status
   view shows an amber link dot.
+- **Keyframe requests.** To recover from packet loss or an empty live GOP, the
+  recorder sends RTCP PLI + FIR to the camera over the active video session
+  (`Recorder.RequestKeyframe`). It triggers on reported RTP loss, when a new
+  MSE viewer joins without a buffered GOP, when the live GOP buffer overflows
+  waiting for a keyframe, and when no keyframe arrives ~1s after PLAY. Requests
+  are rate-limited to one per second. Cameras that ignore RTCP (such as current
+  prudynt firmware) simply keep their normal GOP.
 - A stream clock that drifts more than 5s from wall-clock ends the segment and
   resyncs on the next keyframe.
 - **Decode timestamps.** The H264/H265 DTS extractor (mediacommon, shared with

@@ -4,8 +4,10 @@ Status: **phase 1 implemented; running clock deferred.** The gap-fill in
 downloads (`/get`) now supports `{start}`, `{end}` and `{date}` placeholders in
 `[media] gap_message`, expanded once per gap with `gap_time_format` (Go layout)
 and `gap_timezone` (`utc`/`local`). A static message keeps the single cached
-frame; a dynamic message gets one frame/cache entry per gap. The `{clock}`
-running-clock mode and `gap_clock_max` remain planned.
+frame; a dynamic message gets one frame/cache entry per gap. FFmpeg generation
+is globally serialized (one slot), respects request cancellation and the
+in-memory frame cache is bounded. The `{clock}` running-clock mode and
+`gap_clock_max` remain planned.
 
 See [`doc/MEDIA.md`](MEDIA.md) for how gap-fill works today.
 

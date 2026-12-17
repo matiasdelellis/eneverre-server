@@ -66,7 +66,8 @@ embedded media engine adds `gortsplib` (RTSP client) + `mediacommon` (fMP4) +
   adequate — so the latency premise doesn't hold. Kept as the decision
   record, with measurements (Firefox offers baseline-only H264 over
   WebRTC; the fleet encodes Main) and the conditions that would reopen
-  it.
+  it. Its audio premise is marked historical: the recorder now transcodes
+  G.711/G.722 to AAC-LC for MSE.
 - [`doc/PLANS/HOLE-PUNCHING.md`](doc/PLANS/HOLE-PUNCHING.md) — decision
   record on UDP hole punching / single-port media: which peer could
   actually punch (the camera cannot — it speaks RTSP only, so this needs
@@ -81,7 +82,8 @@ embedded media engine adds `gortsplib` (RTSP client) + `mediacommon` (fMP4) +
   browser, per-track priorities), what it would cost (a hand-written
   WebCodecs player, TLS/UDP where we terminate no TLS today), and the
   triggers to revisit. **Not adopted**, and its premise was superseded
-  along with WebRTC's — browser live latency is not a product goal.
+  along with WebRTC's — browser live latency is not a product goal. Its
+  G.711-audio gain is marked historical (recorder transcodes to AAC-LC).
 - [`doc/UPDATES.md`](doc/UPDATES.md) — the auto-update protocol for the
   Android clients.
 - [`doc/TALK.md`](doc/TALK.md) — the two-way-audio (push-to-talk) WebSocket
@@ -335,7 +337,9 @@ All code lives under `go/` (module `eneverre`).
     LPCM), writes fragmented-MP4 segments on disk and indexes them in SQLite
     (with the `mtxi` box for gapless concatenation on playback). Includes a
     media watchdog (silent-but-alive detection + reconnect) and a
-    graceful-segment-finalize on source loss / shutdown.
+    graceful-segment-finalize on source loss / shutdown; sends RTCP PLI + FIR
+    (`RequestKeyframe`, max once/sec) on RTP loss, missing keyframe after PLAY,
+    or when the live broadcaster needs one.
     Video DTS = PTS until the stream shows B-frames (`[media] dts_from_pts`,
     default on): mediacommon's DTS extractor mistakes lost frames for
     reordering. See `doc/MEDIA.md` → Camera stalls.
@@ -382,7 +386,9 @@ All code lives under `go/` (module `eneverre`).
   - `live` — chunked-HTTP fMP4 broadcaster: reads the recorder's RTP,
     remuxes to CMAF fMP4 on the fly, and serves
     `…/live/info` (codec string) and `…/live/stream` (init + parts) for
-    browsers via MediaSource Extensions. Latency ~1-2s.
+    browsers via MediaSource Extensions. Latency ~1-2s. `OnNeedKeyframe`
+    (wired to `recorder.RequestKeyframe`) fires when a viewer joins without a
+    usable GOP or the GOP buffer overflows waiting for a keyframe.
   - `mtxi` — MediaMTX-compatible `mtxi` fMP4 box writer (so the on-disk
     segments are byte-identical to what MediaMTX wrote, and the playback
     muxer can gaplessly concatenate them).

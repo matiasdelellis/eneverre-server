@@ -35,6 +35,13 @@ All notable changes to Eneverre are documented here. Versions follow
   float→S16LE conversion now run on the audio thread in ~20 ms batches instead
   of the deprecated main-thread `ScriptProcessor`, with a transparent fallback
   when AudioWorklet is unavailable.
+- **Recorder asks cameras for a fresh keyframe (RTCP PLI/FIR).** When video
+  packet loss is reported, when a new MSE viewer joins without a usable GOP,
+  when the live GOP buffer overflows waiting for a keyframe, or when no keyframe
+  arrives ~1s after PLAY, the recorder sends RTCP Picture Loss Indication and
+  Full Intra Request to the camera. Requests are rate-limited to one per second.
+  Cameras that ignore RTCP keep their normal GOP (current prudynt firmware),
+  while ones that honor PLI/FIR recover immediately.
 
 ### Security
 

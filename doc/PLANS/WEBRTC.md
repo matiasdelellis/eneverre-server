@@ -7,6 +7,14 @@ but because the premise doesn't hold for this product. See
 decision record: it is the analysis that would otherwise be redone from
 scratch, and it names the conditions under which the answer changes.
 
+> **Audio premise superseded (2026-12).** The recorder now decodes
+> G.711/G.722 RTP and transcodes it to native AAC-LC (pure-Go
+> `internal/aac` + `internal/g722`), so live MSE and recordings carry
+> sound for those cameras too. The "G711 is silent in MSE" rows, the
+> "no production-grade pure-Go AAC decoder" constraint and the
+> AAC-vs-G711 trade-off below are historical; the WebRTC decision still
+> stands on the latency/product reasons in the Outcome.
+
 Scope: the **browser** live path (`go/internal/media/live` +
 `ui/js/views/mse.js`) and, additively, the **browser** leg of
 push-to-talk. Recording, the segment index, HLS VOD, the RTSP relay and
@@ -90,6 +98,10 @@ What it does **not** buy: anything for recording, VOD, or the RTSP relay;
 anything for the Android/TV clients (they read RTSP and that works).
 
 ## The audio trade-off
+
+> **Historical context:** written before the recorder transcoded
+> G.711/G.722 to AAC-LC; see the update note at the top. Both camera
+> formats are audible in live MSE today.
 
 The codec matrix is an exact mirror image, and this is the only genuine
 functional tension in the whole plan:

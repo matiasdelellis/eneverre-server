@@ -240,10 +240,11 @@ implementation. This route is a pure client-side change and needs no
 server work at all.
 
 It is the *fallback* candidate, not the recommendation: it trades
-latency for the removal of `:8554`, and it also drops the G711 audio
-that the browser live path drops (the broadcaster drops non-AAC audio —
-MSE cannot decode it). If `:8554` must go and RTSP semantics must stay,
-Route 2 is the better trade.
+latency for the removal of `:8554`. (The earlier caveat that it would
+also lose G.711 audio is obsolete: the live broadcaster now carries
+G.711/G.722 transcoded to AAC-LC, and only legacy LPCM or unsupported
+audio is dropped from MSE.) If `:8554` must go and RTSP semantics must
+stay, Route 2 is the better trade.
 
 ### Route 4 — WebRTC/WHEP: the "proper" ICE path, and why it is not the answer here
 

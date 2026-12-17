@@ -4,7 +4,10 @@ Status: **implemented.** The hand-rolled RTSP client in
 `go/internal/backchannel` was replaced by `github.com/bluenviron/gortsplib/v5`'s
 `gortsplib.Client`. The public API (`Dial`/`FeedPCM`/`FeedAU`/`FeedOpus`/
 `Session.Close`/`ProbeCodecs`) is unchanged, so `handlers_talk.go` and
-`doc/TALK.md` did not change.
+`doc/TALK.md` did not change. (Later audio-quality work added native G.722
+and AAC-LC server-side encoding and a stateful resampler; see
+[`TALK-AUDIO-QUALITY.md`](TALK-AUDIO-QUALITY.md). The G.711-only notes
+below are from this swap.)
 
 `rtsp.go`, `rtp.go`, `rtcp.go` and `rtsp_test.go` are gone; `aac.go` kept only
 the ADTS helpers and the frame-length table; `sdp.go` was rewritten on top of
