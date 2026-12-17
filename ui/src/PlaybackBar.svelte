@@ -4,10 +4,12 @@
   import { t } from "../js/i18n.js";
   import { playbackBarState } from "../js/views/playback.svelte.js";
   import {
+    formatPlaybackClock,
     goLiveEdge,
     initPlaybackKeys,
     jumpToDatetimeValue,
     openGotoPicker,
+    seekToEvent,
     setPlaybackSpeed,
     setupPlaybackCanvas,
     shareCurrentMoment,
@@ -19,6 +21,8 @@
   const SPEEDS = [0.5, 1, 1.5, 2];
   let gotoInput = $state(null);
   let canvasEl = $state(null);
+  let eventsOpen = $state(false);
+  let eventsEl = $state(null);
 
   onMount(() => {
     const cleanupCanvas = setupPlaybackCanvas(canvasEl);
@@ -28,7 +32,26 @@
       cleanupKeys?.();
     };
   });
+
+  function onWindowClick(e) {
+    if (!eventsOpen) return;
+    if (eventsEl && !eventsEl.contains(e.target)) eventsOpen = false;
+  }
+
+  function onWindowKeydown(e) {
+    if (e.key !== "Escape" || !eventsOpen) return;
+    eventsOpen = false;
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  function pickEvent(ev) {
+    eventsOpen = false;
+    seekToEvent(ev);
+  }
 </script>
+
+<svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
 
 <!-- The canvas comes FIRST in the DOM so the mobile layout can give it its own
      full-width row with `flex-wrap` alone; CSS `order` restores the desktop
@@ -141,6 +164,37 @@
         <option value={String(s)}>{s}×</option>
       {/each}
     </select>
+    <div class="pb-events" bind:this={eventsEl}>
+      <button
+        id="pb-events"
+        class="pb-btn"
+        title={t("pb.events")}
+        aria-label={t("pb.events")}
+        aria-haspopup="menu"
+        aria-expanded={eventsOpen ? "true" : "false"}
+        data-icon="list"
+        onclick={() => (eventsOpen = !eventsOpen)}
+      ></button>
+      {#if eventsOpen}
+        <div class="pb-events-menu" role="menu" aria-label={t("pb.events")}>
+          {#if playbackBarState.events.length}
+            {#each playbackBarState.events as ev (ev.key)}
+              <button
+                type="button"
+                class="pb-event-item"
+                role="menuitem"
+                onclick={() => pickEvent(ev)}
+              >
+                <span class="pb-event-cam">{ev.camName}</span>
+                <span class="pb-event-time">{formatPlaybackClock(ev.msec)}</span>
+              </button>
+            {/each}
+          {:else}
+            <p class="pb-events-empty muted">{t("pb.no_events")}</p>
+          {/if}
+        </div>
+      {/if}
+    </div>
     <button
       id="pb-share"
       class="pb-btn"

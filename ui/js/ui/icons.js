@@ -25,6 +25,7 @@ const PATHS = {
   "arrow-down":   '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
   "grip-vertical":'<circle cx="9" cy="5"  r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="5"  r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="19" r="1"/>',
   "layout-grid":  '<rect x="3"  y="3"  width="7" height="7" rx="1"/><rect x="14" y="3"  width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3"  y="14" width="7" height="7" rx="1"/>',
+  list:           '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/>',
 
   // Media
   play:           '<polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/>',

@@ -75,6 +75,8 @@ export default {
   "pb.share": "Share this moment",
   "pb.share_copied": "Link copied to clipboard",
   "pb.share_prompt": "Copy this link to share the moment:",
+  "pb.events": "Motion events",
+  "pb.no_events": "No motion events in this window.",
   "pb.prev_recording": "Previous recording",
   "pb.next_recording": "Next recording",
   "pb.zoom_out": "Zoom out",

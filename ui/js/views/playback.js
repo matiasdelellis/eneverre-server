@@ -59,6 +59,31 @@ export function getPbCams() { return pbCams; }
 export function getLoadGen() { return pbLoadGen; }
 export function setPreservedPbState(s) { preservedPbState = s; }
 
+// syncPlaybackEvents rebuilds the events popover list from the loaded lanes
+// (newest first, capped so a very busy day doesn't render hundreds of rows).
+function syncPlaybackEvents() {
+  if (!pbTimeline) {
+    playbackBarState.events = [];
+    return;
+  }
+  const all = [];
+  for (let i = 0; i < pbCams.length; i++) {
+    const cam = pbCams[i];
+    const evs = pbTimeline.getMajor1Records(i) || [];
+    for (const ev of evs) {
+      all.push({
+        key: `${cam.id}:${ev.timestampMsec}`,
+        camId: cam.id,
+        camName: cam.name || cam.id,
+        msec: ev.timestampMsec,
+        durationMsec: ev.durationMsec,
+      });
+    }
+  }
+  all.sort((a, b) => b.msec - a.msec);
+  playbackBarState.events = all.slice(0, 80);
+}
+
 function findRecordAt(records, msec) {
   for (const r of records) {
     if (r.timestampMsec <= msec && msec < r.timestampMsec + r.durationMsec) return r;
@@ -309,7 +334,10 @@ async function refreshTimelineEdge() {
       const evTail = (tl.getMajor1Records(i) || []).filter((e) => e.timestampMsec < evFrom);
       tl.setMajor1Records(i, freshEvs.concat(evTail));
     }));
-    if (gen === pbBuildGen) tl.scheduleDraw();
+    if (gen === pbBuildGen) {
+      syncPlaybackEvents();
+      tl.scheduleDraw();
+    }
   } catch {
     // Background poll stays silent: the initial build already toasted real
     // failures, and the next poll retries.
@@ -535,6 +563,7 @@ export async function buildPlaybackTimeline(filtered) {
 
   resizePbCanvas();
   tl.draw();
+  syncPlaybackEvents();
 
   const hasRecording = (cam) => {
     const idx = filtered.indexOf(cam);
@@ -572,6 +601,7 @@ export function teardownPlaybackTimeline() {
   killVods();
   pbTimeline = null;
   pbCams = [];
+  playbackBarState.events = [];
   clearPlaybackClock();
   const canvas = $("#pb-canvas");
   if (canvas) canvas.style.height = "";
@@ -634,7 +664,7 @@ function setPlayButtonState(paused) {
 // Format the cursor's wall-clock for the transport readout. Same-day times
 // stay compact (HH:MM:SS); earlier dates get a short date prefix so a jump
 // into yesterday is visible at a glance.
-function formatPlaybackClock(msec) {
+export function formatPlaybackClock(msec) {
   const d = new Date(msec);
   const now = new Date();
   const locale = getLang();
@@ -688,6 +718,17 @@ function seekToRecord(rec) {
   pbTimeline.draw();
   updatePlaybackClock(rec.timestampMsec);
   startVodPlayback(pbCams, rec.timestampMsec);
+}
+
+// seekToEvent jumps the playback cursor to a motion event's start and restarts
+// the VOD players there (used by the playback-bar events popover).
+export function seekToEvent(ev) {
+  if (!pbTimeline || !ev) return;
+  const msec = Math.min(Math.max(ev.msec || 0, 0), Date.now());
+  pbTimeline.setCurrent(msec);
+  pbTimeline.draw();
+  updatePlaybackClock(msec);
+  startVodPlayback(pbCams, msec);
 }
 
 // stepRecording jumps to the previous (dir < 0) or next (dir > 0) marker on the

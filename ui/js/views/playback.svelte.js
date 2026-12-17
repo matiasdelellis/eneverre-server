@@ -5,4 +5,5 @@ export const playbackBarState = $state({
   paused: true,
   speed: 1,
   timeText: "",
+  events: [], // newest-first motion events across the loaded lanes
 });

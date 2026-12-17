@@ -75,6 +75,8 @@ export default {
   "pb.share": "Compartir este momento",
   "pb.share_copied": "Enlace copiado al portapapeles",
   "pb.share_prompt": "Copiá este enlace para compartir el momento:",
+  "pb.events": "Eventos de movimiento",
+  "pb.no_events": "No hay eventos de movimiento en esta ventana.",
   "pb.prev_recording": "Grabación anterior",
   "pb.next_recording": "Grabación siguiente",
   "pb.zoom_out": "Alejar",
