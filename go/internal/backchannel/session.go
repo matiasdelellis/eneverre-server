@@ -3,8 +3,10 @@ package backchannel
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
+	neturl "net/url"
 	"strings"
 	"sync"
 	"time"
@@ -87,6 +89,37 @@ func (s *Session) Codec() string { return s.codec }
 // the session instead of leaving a client talking into nothing.
 func (s *Session) Done() <-chan struct{} { return s.done }
 
+// redactBaseURL renders an RTSP request URL for a debug log without userinfo
+// or query. gortsplib puts the credentials in auth state rather than the
+// request URL, but keep the log safe if that ever changes (and drop camera
+// tokens carried in the query).
+func redactBaseURL(u *base.URL) string {
+	if u == nil {
+		return ""
+	}
+	c := u.CloneWithoutCredentials()
+	c.RawQuery = ""
+	return c.String()
+}
+
+// redactURLError strips the raw URL from a *url.Error (net/url quotes the full
+// input, credentials included) while preserving the cause.
+func redactURLError(err error) error {
+	var ue *neturl.Error
+	if errors.As(err, &ue) {
+		sanitized := *ue
+		if parsed, perr := neturl.Parse(ue.URL); perr == nil {
+			parsed.User = nil
+			parsed.RawQuery = ""
+			sanitized.URL = parsed.String()
+		} else {
+			sanitized.URL = "invalid RTSP URL"
+		}
+		return &sanitized
+	}
+	return err
+}
+
 // Dial opens the RTSP backchannel to rawURL (rtsp://user:pass@host:port/path)
 // and starts the RTP send loop. forceCodec may be "PCMA"/"PCMU" to pin a G.711
 // track, "AAC" to pin an MPEG4-GENERIC track (raw AUs are fed via FeedAU),
@@ -119,7 +152,7 @@ func Dial(ctx context.Context, rawURL, forceCodec string) (*Session, error) {
 	u, err := base.ParseURL(rawURL)
 	if err != nil {
 		c.Close()
-		return nil, err
+		return nil, redactURLError(err)
 	}
 
 	desc, _, err := c.Describe(u)
@@ -229,7 +262,7 @@ func ProbeCodecs(ctx context.Context, rawURL string) ([]string, error) {
 
 	u, err := base.ParseURL(rawURL)
 	if err != nil {
-		return nil, err
+		return nil, redactURLError(err)
 	}
 	desc, _, err := c.Describe(u)
 	if err != nil {
@@ -246,7 +279,7 @@ func ProbeCodecs(ctx context.Context, rawURL string) ([]string, error) {
 func connect(rawURL string) (*gortsplib.Client, *string, error) {
 	u, err := base.ParseURL(rawURL)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, redactURLError(err)
 	}
 
 	// TCP only: the backchannel rides the RTSP connection itself, which keeps
@@ -264,7 +297,7 @@ func connect(rawURL string) (*gortsplib.Client, *string, error) {
 		WriteTimeout:        rtspTimeout,
 		UserAgent:           "eneverre",
 		OnRequest: func(req *base.Request) {
-			slog.Debug("rtsp >", "method", req.Method, "url", req.URL)
+			slog.Debug("rtsp >", "method", req.Method, "url", redactBaseURL(req.URL))
 		},
 		OnResponse: func(res *base.Response) {
 			slog.Debug("rtsp <", "status", res.StatusCode, "message", res.StatusMessage)

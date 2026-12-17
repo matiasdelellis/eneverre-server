@@ -2,8 +2,11 @@ package backchannel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	neturl "net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +18,36 @@ import (
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 )
+
+func TestRedactURLError(t *testing.T) {
+	err := &neturl.Error{
+		Op:  "parse",
+		URL: "rtsp://alice:s3cret@192.0.2.10:554/ch0?token=abc123",
+		Err: errors.New("bad URL"),
+	}
+	got := redactURLError(err).Error()
+	for _, leak := range []string{"alice", "s3cret", "abc123"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("redacted error still contains %q: %s", leak, got)
+		}
+	}
+	if !strings.Contains(got, "192.0.2.10:554/ch0") {
+		t.Errorf("redacted error dropped the host/path: %s", got)
+	}
+}
+
+func TestRedactBaseURL(t *testing.T) {
+	u, err := base.ParseURL("rtsp://alice:s3cret@192.0.2.10:554/ch0?token=abc123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := redactBaseURL(u)
+	for _, leak := range []string{"alice", "s3cret", "abc123"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("redacted URL still contains %q: %s", leak, got)
+		}
+	}
+}
 
 // testCamera is a minimal RTSP server advertising a listen-only audio track and
 // a PCMA back channel, recording what a session sends it.

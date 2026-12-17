@@ -47,6 +47,21 @@ func fake404RTSP(t *testing.T) string {
 	return "rtsp://" + ln.Addr().String() + "/missing"
 }
 
+func TestRedactURL(t *testing.T) {
+	got := redactURL("rtsp://alice:s3cret@192.0.2.10:554/ch0?token=abc123")
+	for _, leak := range []string{"alice", "s3cret", "abc123", "?"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("redactURL(%q) = %q still contains %q", "source", got, leak)
+		}
+	}
+	if !strings.Contains(got, "192.0.2.10:554/ch0") {
+		t.Errorf("redactURL dropped host/path: %q", got)
+	}
+	if got := redactURL("://not a url"); got != "invalid RTSP URL" {
+		t.Errorf("redactURL(invalid) = %q", got)
+	}
+}
+
 // A failed connect must release the gortsplib client: its run() goroutine
 // and TCP socket otherwise outlive Start, and the engine's retry loop (about
 // one attempt per second on a misconfigured camera) leaks one of each per try.

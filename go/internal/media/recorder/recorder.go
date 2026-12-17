@@ -16,6 +16,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	neturl "net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -222,6 +223,32 @@ type Recorder struct {
 }
 
 // Start connects and records. Blocks until the connection ends or Close.
+// redactURL removes the credentials and query from an RTSP URL so it can be
+// logged. Camera source URLs carry user:pass@ and sometimes a token in the
+// query; neither belongs in the journal.
+func redactURL(raw string) string {
+	u, err := neturl.Parse(raw)
+	if err != nil {
+		return "invalid RTSP URL"
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
+// redactURLError strips the raw URL embedded in a *url.Error (net/url quotes
+// the full input, credentials included) while preserving the cause.
+func redactURLError(err error) error {
+	var ue *neturl.Error
+	if errors.As(err, &ue) {
+		sanitized := *ue
+		sanitized.URL = redactURL(ue.URL)
+		return &sanitized
+	}
+	return err
+}
+
 func (r *Recorder) Start() error {
 	if r.Logf == nil {
 		r.Logf = func(string, ...any) {}
@@ -260,7 +287,9 @@ func (r *Recorder) Start() error {
 
 	u, err := base.ParseURL(r.URL)
 	if err != nil {
-		return err
+		// url.Parse errors quote the raw input, credentials included; this
+		// error is logged by the engine's retry loop.
+		return redactURLError(err)
 	}
 
 	c := &gortsplib.Client{
@@ -480,7 +509,7 @@ func (r *Recorder) Start() error {
 		}
 	}
 
-	r.Logf("recording %s -> %s", r.URL, r.pathFmt)
+	r.Logf("recording %s -> %s", redactURL(r.URL), r.pathFmt)
 
 	// Last pause/cancel check before going live. Close() may have run while we
 	// were connecting, before the client above existed — in that case it had
