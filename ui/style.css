@@ -223,7 +223,12 @@ input {
   padding: 10px 12px;
   font: inherit;
   width: 100%;
+  transition: border-color 0.12s ease, background 0.12s ease;
 }
+input:hover:not(:focus-visible),
+select:hover:not(:focus-visible),
+textarea:hover:not(:focus-visible) { border-color: var(--border-hover); }
+::selection { background: var(--accent-soft); }
 
 .screen {
   display: flex;
@@ -262,6 +267,34 @@ input {
 }
 .card h1 { margin: 0; }
 .card label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+#login-form,
+#force-pw-form {
+  width: 380px;
+  padding: 32px;
+  gap: 16px;
+}
+#login-form .brand-login,
+#force-pw-form .brand-login { justify-content: center; }
+#login-form .brand-login h1,
+#force-pw-form .brand-login h1 {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+#login-form .brand-login .brand-icon,
+#force-pw-form .brand-login .brand-icon { width: 44px; height: 44px; }
+#login-form > p.muted,
+#force-pw-form > p.muted { text-align: center; margin: -4px 0 4px; }
+#login-form > button[type="submit"],
+#force-pw-form > button[type="submit"] {
+  padding: 11px 16px;
+  font-size: 15px;
+  box-shadow: 0 6px 18px rgba(59, 130, 246, 0.28);
+}
+@media (max-width: 480px) {
+  #login-form,
+  #force-pw-form { padding: 24px 20px; }
+}
 
 /* Language picker at the foot of the login card. */
 .login-langs {
@@ -1772,6 +1805,7 @@ button.icon-btn {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.02), var(--shadow);
 }
 .users-card h2 { margin: 0; font-size: 18px; }
 .users-card h3 { margin: 8px 0 4px; font-size: 14px; color: var(--muted); }
@@ -1786,7 +1820,9 @@ button.icon-btn {
   gap: 10px;
   padding: 8px 10px;
   border-radius: 6px;
+  transition: background 0.12s ease;
 }
+.users-row:not(.users-header):not(.users-empty):hover { background: var(--panel-2); }
 .users-row.users-header {
   font-size: 12px;
   text-transform: uppercase;
@@ -1937,6 +1973,7 @@ button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
   display: flex;
   flex-direction: column;
   gap: 12px;
+  box-shadow: var(--shadow);
 }
 .user-edit-card h2 { margin: 0; font-size: 18px; }
 .user-edit-actions { display: flex; gap: 8px; justify-content: flex-end; }
