@@ -1,13 +1,17 @@
-import { $, $$, makeMsg } from "../util/dom.js";
+import { $, $$ } from "../util/dom.js";
 import { token, apiFetch } from "../api.js";
 import { getState } from "../state.js";
-import { icon } from "../ui/icons.js";
-import { ensureTileBuffering, removeTileBuffering as hideTileBuffering } from "../ui/buffering.js";
 import { toast } from "../ui/toast.js";
 import { Timeline } from "../../timeline.js";
 import { t, getLang } from "../i18n.js";
 import { tileMuted, stopTileLive } from "./wall.js";
 import { playbackBarState } from "./playback.svelte.js";
+import {
+  clearTileOverlay,
+  getTileOverlay,
+  setTileOverlay,
+  setTileRetry,
+} from "./wall.svelte.js";
 
 export const PB_DEFAULT_INTERVAL = 6 * 60 * 60 * 1000; // timeline window: 6 hours
 const PB_START_OFFSET_MS = 5 * 60 * 1000;    // cursor lands 5 min in the past
@@ -32,6 +36,7 @@ const VOD_NO_DATA_RETRY_MS = 5 * 1000;
 
 let pbRefreshTimer = null;   // present-edge poll (setInterval id)
 let pbRefreshing = false;    // reentrancy guard for a slow poll
+let pbSeekTimer = null;      // debounce for keyboard seeking (avoids one HLS restart per keydown)
 
 // Hidden-tab suspension state (see suspendPlayback/resumePlayback below).
 // suspendedByVisibility: the tab-hide handler has frozen this session.
@@ -380,10 +385,12 @@ export async function loadPlaybackBlob(camId, start, duration, opts = {}) {
 }
 
 export function setTilePlaybackLoading(tile) {
+  const camId = tile.dataset.id;
   const media = tile.querySelector(".wall-media") || tile;
-  stopTileLive(tile.dataset.id);
+  stopTileLive(camId);
   tile._vodNoDataAt = 0; // a new scrub may retry immediately
-  hideTileBuffering(tile);
+  clearTileOverlay(camId);
+  setTileRetry(camId, null);
   let video = media.querySelector("video");
   if (video) {
     video.removeAttribute("src");
@@ -395,10 +402,7 @@ export function setTilePlaybackLoading(tile) {
     media.replaceChildren(video);
   }
   tile.dataset.poster = video.poster || "/img/camera-banner.png";
-  const placeholder = makeMsg(t("wall.loading_playback"));
-  placeholder.classList.add("wall-loading");
-  video.replaceWith(placeholder);
-  tile._loadingPlaceholder = placeholder;
+  setTileOverlay(camId, { kind: "loading-playback", text: t("wall.loading_playback") });
   tile.dataset.mode = "playback-loading";
 }
 
@@ -458,6 +462,7 @@ export async function buildPlaybackTimeline(filtered) {
   tl.setRequestMoreBackgroundDataCallback((idx) => { loadOlderRecordings(idx); });
 
   tl.setTimeSelectedCallback((_tlIdx, msec, _record) => {
+    updatePlaybackClock(msec);
     for (const cam of pbCams) {
       const tile = $(`#wall .wall-tile[data-id="${CSS.escape(cam.id)}"]`);
       if (tile) setTilePlaybackLoading(tile);
@@ -480,10 +485,11 @@ export async function buildPlaybackTimeline(filtered) {
     // it so "go live" wins.
     if (pbTimeline) { clearTimeout(pbTimeline.timerSelectedId); pbTimeline.timerSelectedId = 0; }
     killVods();
-    // Same reset the #pb-live button does: with no VOD left, the control is
-    // idle, so it must not keep showing the "pause" glyph from the scrub that
-    // was just torn down.
+    // Same reset goLiveEdge() does: with no VOD left, the control is idle,
+    // so it must not keep showing the "pause" glyph from the scrub that was
+    // just torn down.
     setPlayButtonState(true);
+    updatePlaybackClock(Date.now());
     // Lazy-load the wall module to break the wall <-> playback import
     // cycle. The wall module is always already loaded by the time the
     // live callback fires (this buildPlaybackTimeline() was called from
@@ -523,6 +529,7 @@ export async function buildPlaybackTimeline(filtered) {
     }
   }
   tl.setCurrent(initMsec);
+  updatePlaybackClock(initMsec);
 
   if (myGen !== pbBuildGen) return null;
   pbTimeline = tl;
@@ -582,6 +589,7 @@ export function teardownPlaybackTimeline() {
   killVods();
   pbTimeline = null;
   pbCams = [];
+  clearPlaybackClock();
   const canvas = $("#pb-canvas");
   if (canvas) canvas.style.height = "";
 }
@@ -640,11 +648,62 @@ function setPlayButtonState(paused) {
   playbackBarState.paused = paused;
 }
 
+// Format the cursor's wall-clock for the transport readout. Same-day times
+// stay compact (HH:MM:SS); earlier dates get a short date prefix so a jump
+// into yesterday is visible at a glance.
+function formatPlaybackClock(msec) {
+  const d = new Date(msec);
+  const now = new Date();
+  const locale = getLang();
+  const time = d.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return time;
+  const date = d.toLocaleDateString(locale, { month: "short", day: "numeric" });
+  return `${date} ${time}`;
+}
+
+let lastClockText = "";
+function updatePlaybackClock(msec) {
+  if (!Number.isFinite(msec)) { clearPlaybackClock(); return; }
+  const text = formatPlaybackClock(msec);
+  if (text === lastClockText) return;
+  lastClockText = text;
+  playbackBarState.timeText = text;
+}
+
+function clearPlaybackClock() {
+  lastClockText = "";
+  playbackBarState.timeText = "";
+}
+
+// --- Transport actions (called by PlaybackBar.svelte and the key handler) ---
+
+export function togglePlayback() {
+  // vodPaused is the source of truth, not the DOM. Reading videos[0].paused
+  // asked whichever tile happens to be first: one paused because the cursor
+  // sits in its coverage gap reported "everything is paused" while playback
+  // was in fact running, so the click flipped the glyph to "pause" and left
+  // setVodPaused a no-op. setVodPaused drives the videos and the cursor.
+  if (!vodInstances.size) return;
+  setVodPaused(!vodPaused);
+  setPlayButtonState(vodPaused);
+  updatePlaybackClock(vodPaused ? vodCursorMsec(vodPausedAt || Date.now()) : vodCursorMsec());
+}
+
+export function goLiveEdge() {
+  if (!pbTimeline) return;
+  const now = Date.now();
+  pbTimeline.setCurrent(now);
+  pbTimeline.draw();
+  setPlayButtonState(true);
+  updatePlaybackClock(now);
+}
+
 // seekToRecord parks the cursor at `rec`'s start and restarts playback there.
 function seekToRecord(rec) {
   if (!rec || !pbTimeline) return;
   pbTimeline.setCurrent(rec.timestampMsec);
   pbTimeline.draw();
+  updatePlaybackClock(rec.timestampMsec);
   startVodPlayback(pbCams, rec.timestampMsec);
 }
 
@@ -652,7 +711,7 @@ function seekToRecord(rec) {
 // selected lane: coverage segments by default, event markers when `events` is
 // set. Shared by the j/l/p/n keys and the on-screen prev/next buttons, which is
 // the whole point — the buttons are the only way to reach this on a phone.
-function stepRecording(dir, events = false) {
+export function stepRecording(dir, events = false) {
   if (!pbTimeline) return;
   const lane = pbTimeline.timelineSelected;
   const recs = (events ? pbTimeline.getMajor1Records(lane) : pbTimeline.getBackgroundRecords(lane)) || [];
@@ -660,11 +719,12 @@ function stepRecording(dir, events = false) {
   seekToRecord(dir < 0 ? pbTimeline.getPrevRecord(cur, recs) : pbTimeline.getNextRecord(cur, recs));
 }
 
-// setPbSpeed is the single writer for the playback rate. Both speed controls —
-// the button group (desktop) and the <select> (mobile, where the group's
-// ~160px is half the screen) — render from playbackBarState, so whichever one
-// the user touched, the other agrees.
-function setPbSpeed(next) {
+// setPlaybackSpeed is the single writer for the playback rate. Both speed
+// controls — the button group (desktop) and the <select> (mobile, where the
+// group's ~160px is half the screen) — render from playbackBarState, so
+// whichever one the user touched, the other agrees.
+export function setPlaybackSpeed(next) {
+  if (!Number.isFinite(next) || next <= 0) return;
   // Re-anchor first, while pbSpeed is still the OLD value: the cursor mapping
   // is a single rate applied to the whole elapsed span, so changing the rate
   // without re-basing would retroactively re-time everything already played.
@@ -677,11 +737,66 @@ function setPbSpeed(next) {
   }
 }
 
-export function setupPlaybackBar() {
-  const playBtn = $("#pb-play");
-  const liveBtn = $("#pb-live");
-  const canvas = $("#pb-canvas");
-  const speedBtns = $$("#pb-speed .pb-speed-btn");
+// increaseInterval widens the visible window (zoom out); negative direction
+// steps toward zoom in. The buttons and +/- keys share these.
+export function zoomTimeline(direction) {
+  if (!pbTimeline) return;
+  if (direction < 0) pbTimeline.increaseInterval();
+  else pbTimeline.decreaseInterval();
+}
+
+export function openGotoPicker(input) {
+  if (!pbTimeline || !input) return;
+  input.value = toLocalDatetimeValue(pbTimeline.getCurrent());
+  // showPicker() where supported; otherwise focusing opens the native UI.
+  if (typeof input.showPicker === "function") {
+    try { input.showPicker(); return; } catch {}
+  }
+  input.focus();
+}
+
+export function jumpToDatetimeValue(value) {
+  if (!pbTimeline || !value) return;
+  const msec = new Date(value).getTime();
+  if (Number.isNaN(msec)) return;
+  const clamped = Math.min(msec, Date.now());
+  pbTimeline.setCurrent(clamped);
+  pbTimeline.draw();
+  updatePlaybackClock(clamped);
+  startVodPlayback(pbCams, clamped);
+}
+
+// seekPlaybackBy nudges the cursor relative to where it is now (arrow keys).
+// The timeline and clock move immediately; the HLS players restart after a
+// short debounce so holding a key coalesces into one restart at the end.
+export function seekPlaybackBy(deltaMs) {
+  if (!pbTimeline || !Number.isFinite(deltaMs)) return;
+  const current = pbTimeline.getCurrent();
+  const next = Math.min(Math.max(current + deltaMs, 0), Date.now());
+  if (next === current) return;
+  pbTimeline.setCurrent(next);
+  pbTimeline.draw();
+  updatePlaybackClock(next);
+  if (pbSeekTimer) clearTimeout(pbSeekTimer);
+  pbSeekTimer = setTimeout(() => {
+    pbSeekTimer = null;
+    if (pbTimeline) startVodPlayback(pbCams, next);
+  }, 180);
+}
+
+// Unlike the rest of playback, the timeline cursor is intentionally NOT
+// mirrored into the URL as it moves; this button is the one place a precise
+// moment (current filter + cursor) is turned into a shareable link.
+export function shareCurrentMoment() {
+  if (!pbTimeline) return;
+  shareMoment(Math.floor(pbTimeline.getCurrent() / 1000));
+}
+
+export function setupPlaybackCanvas(canvas) {
+  if (!canvas) return () => {};
+  const ac = new AbortController();
+  const { signal } = ac;
+  let resizeObserver = null;
 
   // ----- Timeline pointer interaction (mouse + touch) -----
   //
@@ -726,7 +841,7 @@ export function setupPlaybackBar() {
       pinchStartInterval = pbTimeline.getInterval();
       dragMoved = true;  // a pinch must never also register as a tap-to-seek
     }
-  });
+  }, { signal });
 
   canvas.addEventListener("pointermove", (e) => {
     if (!pbTimeline || !pointers.has(e.pointerId)) return;
@@ -742,7 +857,7 @@ export function setupPlaybackBar() {
     // onScroll(deltaX) moves the cursor back in time for a positive delta, so
     // passing the raw pointer delta makes the footage follow the finger.
     if (dragMoved && e.clientX !== prevX) pbTimeline.onScroll(e.clientX - prevX);
-  });
+  }, { signal });
 
   // A tap only seeks once the LAST pointer lifts: releasing one finger of a
   // pinch leaves dragMoved set, so it can't be mistaken for a tap.
@@ -753,8 +868,8 @@ export function setupPlaybackBar() {
     if (!dragMoved) pbTimeline?.onSingleTapUp(canvasOffset(e));
     dragMoved = false;
   };
-  canvas.addEventListener("pointerup", endPointer);
-  canvas.addEventListener("pointercancel", endPointer);
+  canvas.addEventListener("pointerup", endPointer, { signal });
+  canvas.addEventListener("pointercancel", endPointer, { signal });
 
   canvas.addEventListener("wheel", (e) => {
     if (!pbTimeline) return;
@@ -765,11 +880,12 @@ export function setupPlaybackBar() {
     } else {
       pbTimeline.onScroll(e.deltaX || e.deltaY);
     }
-  }, { passive: false });
+  }, { passive: false, signal });
   if (typeof ResizeObserver !== "undefined") {
-    new ResizeObserver(() => {
+    resizeObserver = new ResizeObserver(() => {
       if (pbTimeline) resizePbCanvas();
-    }).observe(canvas);
+    });
+    resizeObserver.observe(canvas);
   }
 
   // ----- Hover tooltip on canvas (only on recorded segments) -----
@@ -785,77 +901,16 @@ export function setupPlaybackBar() {
     if (!records || !findRecordAt(records, msec)) { pbTimeline.clearHover(); pbTimeline.scheduleDraw(); return; }
     pbTimeline.setHover(e.offsetX, msec);
     pbTimeline.scheduleDraw();
-  });
-  canvas.addEventListener("mouseleave", () => { pbTimeline?.clearHover(); pbTimeline?.scheduleDraw(); });
+  }, { signal });
+  canvas.addEventListener("mouseleave", () => { pbTimeline?.clearHover(); pbTimeline?.scheduleDraw(); }, { signal });
 
-  // ----- Play / pause -----
-  playBtn.addEventListener("click", () => {
-    // vodPaused is the source of truth, not the DOM. Reading videos[0].paused
-    // asked whichever tile happens to be first: one paused because the cursor
-    // sits in its coverage gap reported "everything is paused" while playback
-    // was in fact running, so the click flipped the glyph to "pause" and left
-    // setVodPaused a no-op. setVodPaused drives the videos and the cursor.
-    if (!vodInstances.size) return;
-    setVodPaused(!vodPaused);
-    setPlayButtonState(vodPaused);
-  });
-
-  // ----- Live button -----
-  liveBtn.addEventListener("click", () => {
-    if (!pbTimeline) return;
-    pbTimeline.setCurrent(Date.now());
-    pbTimeline.draw();
-    setPlayButtonState(true);
-  });
-
-  // ----- Speed control (button group + mobile <select>, one writer) -----
-  for (const btn of speedBtns) {
-    btn.addEventListener("click", () => setPbSpeed(parseFloat(btn.dataset.speed)));
-  }
-  $("#pb-speed-select")?.addEventListener("change", (e) => setPbSpeed(parseFloat(e.target.value)));
-
-  // ----- Prev / next recording (the j and l keys, as tappable buttons) -----
-  $("#pb-prev-rec")?.addEventListener("click", () => stepRecording(-1));
-  $("#pb-next-rec")?.addEventListener("click", () => stepRecording(1));
-
-  // ----- Timeline zoom (the - and + keys, as tappable buttons) -----
-  // increaseInterval widens the visible window, i.e. it zooms OUT.
-  $("#pb-zoom-out")?.addEventListener("click", () => pbTimeline?.increaseInterval());
-  $("#pb-zoom-in")?.addEventListener("click", () => pbTimeline?.decreaseInterval());
-
-  // ----- Jump to date/time -----
-  const gotoBtn = $("#pb-goto");
-  const gotoInput = $("#pb-goto-input");
-  if (gotoBtn && gotoInput) {
-    gotoBtn.addEventListener("click", () => {
-      if (!pbTimeline) return;
-      gotoInput.value = toLocalDatetimeValue(pbTimeline.getCurrent());
-      // showPicker() where supported; otherwise focusing opens the native UI.
-      if (typeof gotoInput.showPicker === "function") { try { gotoInput.showPicker(); return; } catch {} }
-      gotoInput.focus();
-    });
-    gotoInput.addEventListener("change", () => {
-      if (!pbTimeline || !gotoInput.value) return;
-      const msec = new Date(gotoInput.value).getTime();
-      if (Number.isNaN(msec)) return;
-      const clamped = Math.min(msec, Date.now());
-      pbTimeline.setCurrent(clamped);
-      pbTimeline.draw();
-      startVodPlayback(pbCams, clamped);
-    });
-  }
-
-  // ----- Share this moment -----
-  // Unlike the rest of playback, the timeline cursor is intentionally NOT
-  // mirrored into the URL as it moves; this button is the one place a precise
-  // moment (current filter + cursor) is turned into a shareable link.
-  const shareBtn = $("#pb-share");
-  if (shareBtn) {
-    shareBtn.addEventListener("click", () => {
-      if (!pbTimeline) return;
-      shareMoment(Math.floor(pbTimeline.getCurrent() / 1000));
-    });
-  }
+  // Transport buttons, speed controls, zoom, jump-to-time and share are wired
+  // directly in PlaybackBar.svelte to the exported actions above; only the
+  // canvas pointer/wheel/hover interaction lives here.
+  return () => {
+    ac.abort();
+    resizeObserver?.disconnect();
+  };
 }
 
 // buildShareLink builds an absolute URL that reopens the current playback view
@@ -995,8 +1050,15 @@ function vodPlaylistUrl(camId, startMsec) {
 }
 
 function showTileBuffering(tile) {
-  const el = ensureTileBuffering(tile);
-  if (el) el.classList.remove("wall-connection-lost");
+  const camId = tile?.dataset?.id;
+  if (!camId) return;
+  const ov = getTileOverlay(camId);
+  if (ov && ov.kind !== "buffering") return;
+  setTileOverlay(camId, { kind: "buffering", text: t("loading") });
+}
+
+function hideTileBuffering(camId) {
+  clearTileOverlay(camId, ["buffering"]);
 }
 
 // wireTileBuffering shows/hides the tile's buffering overlay on the video's
@@ -1007,11 +1069,12 @@ function wireTileBuffering(video, tile) {
   if (video._bufferingWired) return;
   video._bufferingWired = true;
   video.addEventListener("waiting", () => showTileBuffering(tile));
-  video.addEventListener("playing", () => hideTileBuffering(tile));
+  video.addEventListener("playing", () => hideTileBuffering(tile?.dataset?.id));
 }
 
 export function killVods() {
   vodStartGen++;
+  if (pbSeekTimer) { clearTimeout(pbSeekTimer); pbSeekTimer = null; }
   if (vodCursorTimer) { clearInterval(vodCursorTimer); vodCursorTimer = null; }
   for (const h of vodInstances.values()) { try { h.destroy(); } catch {} }
   vodInstances.clear();
@@ -1021,15 +1084,18 @@ export function killVods() {
   vodPausedAt = 0;
   suspendedByVisibility = false;
   suspendedAutoUnpause = false;
-  // Sweep both overlay kinds: .wall-gap-overlay (transient, cursor in a gap)
-  // and the standalone .wall-no-recording that showVodNoRecording puts in
-  // place of the <video>. The gap overlays also carry .wall-no-recording, so
-  // this one selector covers both. The keyboard jumps (j/l/p/n) and the date
-  // input call startVodPlayback -> killVods without going through
-  // setTilePlaybackLoading, so without this the old opaque "No recording"
-  // message stayed on top of the freshly appended video.
-  for (const t of $$("#wall .wall-no-recording")) t.remove();
-  for (const t of $$("#wall .wall-buffering")) t.remove();
+  // Clear transient playback overlays (buffering, gap, error, connection
+  // lost) across the wall. Persistent callers (setTilePlaybackLoading /
+  // showVodNoRecording) set their own state before/after this teardown; the
+  // keyboard jumps (j/l/p/n) and the date input call startVodPlayback ->
+  // killVods without going through setTilePlaybackLoading, so without this
+  // an old "No recording" gap overlay stayed on top of the fresh video.
+  const transient = ["buffering", "connection-lost", "gap", "error"];
+  for (const tile of $$("#wall .wall-tile")) {
+    const camId = tile.dataset.id;
+    clearTileOverlay(camId, transient);
+    setTileRetry(camId, null);
+  }
 }
 
 // setVodPaused toggles the wall-clock cursor and every vod video
@@ -1056,6 +1122,7 @@ export function setVodPaused(paused) {
       if (m) { try { m.play().catch(() => {}); } catch {} }
     }
   }
+  updatePlaybackClock(paused ? vodCursorMsec(vodPausedAt || Date.now()) : vodCursorMsec());
 }
 
 // frameStep nudges every VOD video by deltaSec while paused and shifts the
@@ -1069,26 +1136,23 @@ export function frameStep(deltaSec) {
   }
   vodPlaybackStartMsec += deltaSec * 1000;
   if (pbTimeline) {
-    pbTimeline.setCurrent(pbTimeline.getCurrent() + deltaSec * 1000);
+    const next = pbTimeline.getCurrent() + deltaSec * 1000;
+    pbTimeline.setCurrent(next);
     pbTimeline.draw();
+    updatePlaybackClock(next);
   }
 }
 
-// showVodNoRecording replaces the video with the terminal "no
-// recording" message (the playlist itself had no segments for the
-// requested range, so hls.js never gets a source).
+// showVodNoRecording paints the terminal "no recording" layer (the playlist
+// itself had no segments for the requested range, so hls.js never gets a
+// source). The <video> element stays in place under the opaque layer so a
+// later retry can reuse it without swapping DOM nodes.
 export function showVodNoRecording(tile) {
-  for (const o of tile.querySelectorAll(".wall-gap-overlay")) o.remove();
-  const media = tile.querySelector(".wall-media") || tile;
-  const v = media.querySelector("video");
-  const msg = document.createElement("div");
-  msg.className = "wall-no-recording wall-status";
-  msg.innerHTML = `<div class='wall-no-recording-icon'>${icon("signal-off")}</div><div>${t("no_recording")}</div>`;
-  if (v) v.replaceWith(msg); else media.replaceChildren(msg);
-  // The loading placeholder (if any) was just detached with the rest of the
-  // media slot; drop the stale reference so a later startVodPlayback() does
-  // not try to replace a node that is no longer in the DOM.
-  tile._loadingPlaceholder = null;
+  const camId = tile.dataset.id;
+  const v = tile.querySelector("video");
+  if (v) { try { v.pause(); } catch {} }
+  setTileRetry(camId, null);
+  setTileOverlay(camId, { kind: "no-recording", icon: "signal-off", text: t("no_recording") });
   tile.dataset.mode = "playback-no-data";
 }
 
@@ -1097,20 +1161,19 @@ export function showVodNoRecording(tile) {
 // "No recording" here used to hide real outages behind a plausible lie and
 // offered no way back without a full scrub.
 function showVodError(tile, retry) {
-  for (const o of tile.querySelectorAll(".wall-gap-overlay")) o.remove();
-  const media = tile.querySelector(".wall-media") || tile;
-  const v = media.querySelector("video");
-  const msg = document.createElement("div");
-  msg.className = "wall-no-recording wall-status wall-vod-error";
-  msg.innerHTML = `<div class='wall-no-recording-icon'>${icon("alert-triangle")}</div><div>${t("playback.load_failed")}</div>`;
-  tile._loadingPlaceholder = null;
-  const btn = document.createElement("button");
-  btn.className = "wall-retry-btn";
-  btn.type = "button";
-  btn.textContent = t("retry");
-  btn.addEventListener("click", (e) => { e.stopPropagation(); retry(); });
-  msg.appendChild(btn);
-  if (v) v.replaceWith(msg); else media.replaceChildren(msg);
+  const camId = tile.dataset.id;
+  const v = tile.querySelector("video");
+  if (v) { try { v.pause(); } catch {} }
+  setTileRetry(camId, () => {
+    clearTileOverlay(camId, ["error"]);
+    retry();
+  });
+  setTileOverlay(camId, {
+    kind: "error",
+    icon: "alert-triangle",
+    text: t("playback.load_failed"),
+    retry: true,
+  });
   tile.dataset.mode = "playback-no-data";
 }
 
@@ -1120,7 +1183,8 @@ function showVodError(tile, retry) {
 // other fatal (network, 5xx, auth, decoder) gets a retryable error overlay
 // instead of masquerading as an empty archive.
 function attachVodHls(tile, cam, video, startMsec) {
-  hideTileBuffering(tile);
+  hideTileBuffering(cam.id);
+  clearTileOverlay(cam.id, ["loading-playback", "no-recording", "gap", "error"]);
   wireTileBuffering(video, tile);
   const existing = vodInstances.get(cam.id);
   if (existing) { try { existing.destroy(); } catch {} }
@@ -1133,7 +1197,7 @@ function attachVodHls(tile, cam, video, startMsec) {
   // Respect a pause made while the playlist loaded (or before a Retry).
   hls.on(Hls.Events.MANIFEST_PARSED, () => { if (!vodPaused) video.play().catch(() => {}); });
   hls.on(Hls.Events.ERROR, (_e, data) => {
-    hideTileBuffering(tile);
+    hideTileBuffering(cam.id);
     if (!data || !data.fatal) return;
     try { hls.destroy(); } catch {}
     vodInstances.delete(cam.id);
@@ -1155,11 +1219,12 @@ function attachVodHls(tile, cam, video, startMsec) {
   vodInstances.set(cam.id, hls);
 }
 
-// restartTileVod restores a clean <video> (an error overlay may have replaced
-// it) and reattaches HLS at startMsec — the Retry path for showVodError.
+// restartTileVod clears the error/no-recording layer, reuses or creates the
+// <video>, and reattaches HLS at startMsec — the Retry path for showVodError
+// and the playback → playback-no-data recovery.
 function restartTileVod(tile, cam, startMsec) {
-  for (const o of tile.querySelectorAll(".wall-no-recording")) o.remove();
-  tile._loadingPlaceholder = null;
+  clearTileOverlay(cam.id);
+  setTileRetry(cam.id, null);
   const media = tile.querySelector(".wall-media") || tile;
   let video = media.querySelector("video");
   if (!video) {
@@ -1214,19 +1279,14 @@ function setTileGapState(tile, cam, inGap, cursorMsec) {
 }
 
 function showTileGapOverlay(tile) {
-  let overlay = tile.querySelector(".wall-gap-overlay");
-  if (!overlay) {
-    overlay = document.createElement("div");
-    overlay.className = "wall-no-recording wall-gap-overlay wall-status";
-    overlay.innerHTML = `<div class='wall-no-recording-icon'>${icon("signal-off")}</div><div>${t("no_recording")}</div>`;
-    tile.appendChild(overlay);
-  }
-  overlay.hidden = false;
+  const camId = tile?.dataset?.id;
+  if (!camId) return;
+  if (getTileOverlay(camId)?.kind === "gap") return;
+  setTileOverlay(camId, { kind: "gap", icon: "signal-off", text: t("no_recording") });
 }
 
 function hideTileGapOverlay(tile) {
-  const overlay = tile.querySelector(".wall-gap-overlay");
-  if (overlay) overlay.hidden = true;
+  clearTileOverlay(tile?.dataset?.id, ["gap"]);
 }
 
 // vodMaxBufferLength caps how many seconds each tile's HLS controller buffers
@@ -1287,9 +1347,7 @@ export async function startVodPlayback(cams, startMsec) {
   if (gen !== vodStartGen || !pbTimeline) return;
   if (!usable || !Hls.isSupported()) {
     for (const cam of cams) {
-      const tile = tileOf(cam.id);
-      const ph = tile && tile._loadingPlaceholder;
-      if (ph) { ph.textContent = t("wall.hls_unsupported"); tile._loadingPlaceholder = null; }
+      setTileOverlay(cam.id, { kind: "loading-playback", text: t("wall.hls_unsupported") });
     }
     return;
   }
@@ -1303,17 +1361,15 @@ export async function startVodPlayback(cams, startMsec) {
     stopTileLive(cam.id); // a tile the timeline had put live
     const media = tile.querySelector(".wall-media") || tile;
 
+    clearTileOverlay(cam.id);
+    setTileRetry(cam.id, null);
     const video = document.createElement("video");
     video.autoplay = true; video.playsInline = true; video.muted = tileMuted(tile);
     video.playbackRate = pbSpeed;
     video.poster = tile.dataset.poster || "/img/camera-banner.png";
-    const ph = tile._loadingPlaceholder;
-    if (ph) { ph.replaceWith(video); tile._loadingPlaceholder = null; }
-    else {
-      const existing = media.querySelector("video");
-      if (existing) existing.replaceWith(video); else media.appendChild(video);
-    }
-    tile.dataset.mode = "playback";
+    const existing = media.querySelector("video");
+    if (existing) existing.replaceWith(video); else media.appendChild(video);
+      tile.dataset.mode = "playback";
     attachVodHls(tile, cam, video, startMsec);
   }
   vodPaused = false;
@@ -1337,6 +1393,7 @@ function startVodCursor() {
 
     const cursorMsec = vodCursorMsec();
     pbTimeline.setCurrent(cursorMsec);
+    updatePlaybackClock(cursorMsec);
     pbTimeline.scheduleDraw();
 
     for (let i = 0; i < pbCams.length; i++) {
@@ -1358,28 +1415,33 @@ export function initPlaybackKeys() {
   // event, so getState is a static import (not a dynamic import().then(),
   // which resolves a microtask late — by then the page has already scrolled
   // on Space and any focused button has fired).
-  document.addEventListener("keydown", (e) => {
+  const onKeydown = (e) => {
     if (getState().viewMode !== "playback") return;
     const tgt = e.target;
-    if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.isContentEditable)) return;
+    if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.tagName === "SELECT" || tgt.isContentEditable)) return;
     if (!pbTimeline) return;
     if (e.key === "j" || e.key === "l") {
       e.preventDefault();
       stepRecording(e.key === "j" ? -1 : 1);
     } else if (e.key === "k" || e.key === " ") {
       e.preventDefault();
-      const btn = $("#pb-play");
-      if (btn) btn.click();
+      togglePlayback();
     } else if (e.key === "p" || e.key === "n") {
       // Jump between events (drawn as major markers on the timeline).
       e.preventDefault();
       stepRecording(e.key === "p" ? -1 : 1, true);
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const stepMs = e.shiftKey ? 60_000 : 10_000;
+      seekPlaybackBy(e.key === "ArrowLeft" ? -stepMs : stepMs);
     } else if (e.key === "," || e.key === ".") {
       // Frame-step backward / forward. Only meaningful while paused.
       e.preventDefault();
       frameStep(e.key === "," ? -PB_FRAME_STEP_SEC : PB_FRAME_STEP_SEC);
     }
-  });
+  };
+  document.addEventListener("keydown", onKeydown);
+  return () => document.removeEventListener("keydown", onKeydown);
 }
 
 // ---------- Download clip ----------

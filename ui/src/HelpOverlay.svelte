@@ -43,6 +43,7 @@
             <div><dt><kbd>Space</kbd> / <kbd>k</kbd></dt><dd>{t("help.play_pause")}</dd></div>
             <div><dt><kbd>j</kbd></dt><dd>{t("help.prev_recording")}</dd></div>
             <div><dt><kbd>l</kbd></dt><dd>{t("help.next_recording")}</dd></div>
+            <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>{t("help.seek")}</dd></div>
             <div><dt><kbd>p</kbd></dt><dd>{t("help.prev_event")}</dd></div>
             <div><dt><kbd>n</kbd></dt><dd>{t("help.next_event")}</dd></div>
             <div><dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>{t("help.frame_step")}</dd></div>
@@ -60,6 +61,7 @@
           <h3>{t("help.general")}</h3>
           <dl class="help-list">
             <div><dt><kbd>f</kbd></dt><dd>{t("help.fullscreen")}</dd></div>
+            <div><dt><kbd>m</kbd></dt><dd>{t("help.mute")}</dd></div>
             <div><dt><kbd>?</kbd></dt><dd>{t("help.show_help")}</dd></div>
             <div><dt><kbd>Esc</kbd></dt><dd>{t("help.esc")}</dd></div>
           </dl>

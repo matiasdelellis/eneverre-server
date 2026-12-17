@@ -1,4 +1,3 @@
-import { closeUserMenu } from "./user-menu.js";
 import { helpState } from "./help.svelte.js";
 
 // Shortcut/gesture help overlay plus the global `f` (fullscreen) shortcut.
@@ -6,7 +5,7 @@ import { helpState } from "./help.svelte.js";
 // a backdrop click. The overlay itself is HelpOverlay.svelte.
 
 function isTyping(t) {
-  return t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable);
+  return t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
 }
 
 export function openHelp() {
@@ -19,9 +18,12 @@ export function closeHelp() {
   helpState.open = false;
 }
 
-// The tile the `f` shortcut acts on: whatever the pointer is over, or the only
-// tile when a single camera is shown.
+// The tile the `f` shortcut acts on: keyboard focus first, then whatever the
+// pointer is over, or the only tile when a single camera is shown.
 function focusedTile() {
+  const active = document.activeElement;
+  const focused = active && active.closest ? active.closest("#wall .wall-tile") : null;
+  if (focused) return focused;
   const hovered = document.querySelector("#wall .wall-tile:hover");
   if (hovered) return hovered;
   const tiles = document.querySelectorAll("#wall .wall-tile");
@@ -29,8 +31,6 @@ function focusedTile() {
 }
 
 export function initHelp() {
-  document.getElementById("help-btn")?.addEventListener("click", () => { closeUserMenu(); openHelp(); });
-
   document.addEventListener("keydown", (e) => {
     if (isTyping(e.target)) return;
     if (e.key === "Escape") {
@@ -46,6 +46,14 @@ export function initHelp() {
       if (document.fullscreenElement) { document.exitFullscreen?.(); e.preventDefault(); return; }
       const tile = focusedTile();
       if (tile) { tile.requestFullscreen?.(); e.preventDefault(); }
+      return;
+    }
+    if (e.key === "m" || e.key === "M") {
+      const tile = focusedTile();
+      if (!tile) return;
+      e.preventDefault();
+      const camId = tile.dataset.id;
+      import("../views/wall.js").then(({ tileAction }) => tileAction({ id: camId }, tile, "mute"));
     }
   });
 }

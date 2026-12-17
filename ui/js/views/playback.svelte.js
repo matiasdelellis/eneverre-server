@@ -1,7 +1,8 @@
 // Reactive state for the playback transport. The timeline/VOD machinery stays
-// in playback.js; the bar's own controls render from this store so the glyph
-// and speed selection have a single writer.
+// in playback.js; the bar renders its controls and clock from this store so
+// the glyph, speed selection and current time have a single writer.
 export const playbackBarState = $state({
   paused: true,
   speed: 1,
+  timeText: "",
 });

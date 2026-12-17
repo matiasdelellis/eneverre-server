@@ -1,9 +1,33 @@
 <script>
+  import { onMount } from "svelte";
   import { icon } from "../js/ui/icons.js";
   import { t } from "../js/i18n.js";
   import { playbackBarState } from "../js/views/playback.svelte.js";
+  import {
+    goLiveEdge,
+    initPlaybackKeys,
+    jumpToDatetimeValue,
+    openGotoPicker,
+    setPlaybackSpeed,
+    setupPlaybackCanvas,
+    shareCurrentMoment,
+    stepRecording,
+    togglePlayback,
+    zoomTimeline,
+  } from "../js/views/playback.js";
 
   const SPEEDS = [0.5, 1, 1.5, 2];
+  let gotoInput = $state(null);
+  let canvasEl = $state(null);
+
+  onMount(() => {
+    const cleanupCanvas = setupPlaybackCanvas(canvasEl);
+    const cleanupKeys = initPlaybackKeys();
+    return () => {
+      cleanupCanvas?.();
+      cleanupKeys?.();
+    };
+  });
 </script>
 
 <!-- The canvas comes FIRST in the DOM so the mobile layout can give it its own
@@ -14,44 +38,117 @@
   <!-- A canvas is a non-interactive timeline image; role=img is the right
        semantics even though Svelte's heuristic dislikes it. -->
   <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
-  <canvas id="pb-canvas" class="pb-canvas" role="img" aria-label={t("playback.timeline_label")}></canvas>
+  <canvas
+    id="pb-canvas"
+    class="pb-canvas"
+    role="img"
+    tabindex="0"
+    aria-label={t("playback.timeline_label")}
+    bind:this={canvasEl}
+  ></canvas>
   <div class="pb-transport">
-    <button id="pb-prev-rec" class="pb-btn" title={t("pb.prev_recording")} aria-label={t("pb.prev_recording")} data-icon="skip-back"></button>
+    <button
+      id="pb-prev-rec"
+      class="pb-btn"
+      title={t("pb.prev_recording")}
+      aria-label={t("pb.prev_recording")}
+      data-icon="skip-back"
+      onclick={() => stepRecording(-1)}
+    ></button>
     <button
       id="pb-play"
-      class="pb-btn"
+      class="pb-btn pb-play-btn"
+      class:active={!playbackBarState.paused}
       title={t("pb.play_pause")}
       aria-label={playbackBarState.paused ? t("pb.play") : t("pb.pause")}
+      onclick={togglePlayback}
     >{@html icon(playbackBarState.paused ? "play" : "pause")}</button>
-    <button id="pb-next-rec" class="pb-btn" title={t("pb.next_recording")} aria-label={t("pb.next_recording")} data-icon="skip-forward"></button>
+    <button
+      id="pb-next-rec"
+      class="pb-btn"
+      title={t("pb.next_recording")}
+      aria-label={t("pb.next_recording")}
+      data-icon="skip-forward"
+      onclick={() => stepRecording(1)}
+    ></button>
+    <output
+      id="pb-clock"
+      class="pb-clock"
+      title={t("pb.position")}
+      aria-label={t("pb.position")}
+    >{playbackBarState.timeText || "—"}</output>
   </div>
   <div class="pb-tools">
     <!-- Zoom is mouse-wheel + `-`/`+` on desktop; neither exists on a phone,
          so these two only show up at the mobile breakpoint (pinch works too,
          but a visible control is discoverable). -->
-    <button id="pb-zoom-out" class="pb-btn pb-zoom-btn" title={t("pb.zoom_out")} aria-label={t("pb.zoom_out")} data-icon="zoom-out"></button>
-    <button id="pb-zoom-in" class="pb-btn pb-zoom-btn" title={t("pb.zoom_in")} aria-label={t("pb.zoom_in")} data-icon="zoom-in"></button>
-    <button id="pb-goto" class="pb-btn" title={t("pb.jump")} aria-label={t("pb.jump")} data-icon="clock"></button>
-    <input id="pb-goto-input" class="pb-goto-input" type="datetime-local" step="1" aria-label={t("pb.jump")} />
+    <button
+      id="pb-zoom-out"
+      class="pb-btn pb-zoom-btn"
+      title={t("pb.zoom_out")}
+      aria-label={t("pb.zoom_out")}
+      data-icon="zoom-out"
+      onclick={() => zoomTimeline(-1)}
+    ></button>
+    <button
+      id="pb-zoom-in"
+      class="pb-btn pb-zoom-btn"
+      title={t("pb.zoom_in")}
+      aria-label={t("pb.zoom_in")}
+      data-icon="zoom-in"
+      onclick={() => zoomTimeline(1)}
+    ></button>
+    <button
+      id="pb-goto"
+      class="pb-btn"
+      title={t("pb.jump")}
+      aria-label={t("pb.jump")}
+      data-icon="clock"
+      onclick={() => openGotoPicker(gotoInput)}
+    ></button>
+    <input
+      id="pb-goto-input"
+      class="pb-goto-input"
+      type="datetime-local"
+      step="1"
+      aria-label={t("pb.jump")}
+      bind:this={gotoInput}
+      onchange={(e) => jumpToDatetimeValue(e.currentTarget.value)}
+    />
     <div class="pb-speed" id="pb-speed" role="group" aria-label={t("pb.speed")}>
       {#each SPEEDS as s (s)}
         <button
+          type="button"
           data-speed={s}
           class="pb-btn pb-speed-btn"
           class:active={playbackBarState.speed === s}
           aria-pressed={playbackBarState.speed === s ? "true" : "false"}
+          onclick={() => setPlaybackSpeed(s)}
         >{s}×</button>
       {/each}
     </div>
     <!-- Same four speeds collapsed into one 60px control: the button group
          alone is ~160px, which is half a 360px phone. Kept in sync with the
-         group by setPbSpeed(); only one is ever visible. -->
-    <select id="pb-speed-select" class="pb-speed-select" aria-label={t("pb.speed")} value={String(playbackBarState.speed)}>
+         group by playbackBarState.speed; only one is ever visible. -->
+    <select
+      id="pb-speed-select"
+      class="pb-speed-select"
+      aria-label={t("pb.speed")}
+      value={String(playbackBarState.speed)}
+      onchange={(e) => setPlaybackSpeed(parseFloat(e.currentTarget.value))}
+    >
       {#each SPEEDS as s (s)}
         <option value={String(s)}>{s}×</option>
       {/each}
     </select>
-    <button id="pb-share" class="pb-btn" title={t("pb.share")} aria-label={t("pb.share")} data-icon="share"></button>
-    <button id="pb-live" class="pb-btn pb-live-btn">{t("pb.live")}</button>
+    <button
+      id="pb-share"
+      class="pb-btn"
+      title={t("pb.share")}
+      aria-label={t("pb.share")}
+      data-icon="share"
+      onclick={shareCurrentMoment}
+    ></button>
+    <button id="pb-live" class="pb-btn pb-live-btn" onclick={goLiveEdge}>{t("pb.live")}</button>
   </div>
 </div>
