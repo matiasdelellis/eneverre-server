@@ -155,7 +155,7 @@ All code lives under `go/` (module `eneverre`).
   `ui/js/i18n.js`/`i18n.svelte.js` + `ui/js/i18n/{en,es}.js` (string
   catalogs; the UI ships English and Spanish), `ui/js/util/*` (dom, format,
   storage, focus-trap, talk-client),
-  `ui/js/ui/*` (theme, password reveal, dialog, toast, help, buffering,
+  `ui/js/ui/*` (theme, password reveal, dialog, toast, help,
   cam-status, **icons** — see below; the user menu lives in
   `src/UserMenu.svelte` with a small store bridge in `ui/js/ui/user-menu.js`)
   and `ui/js/views/*` — one module
@@ -703,7 +703,8 @@ see request query strings and the more verbose media-engine traces
   pong/audio within 60s, reclaiming the slot from dead clients). The browser
   client is `ui/js/util/talk-client.js`, wired to the topbar arm button
   (rendered by `Shell.svelte` from `talkState`) and a per-tile trigger
-  (pointer-capture, no leaked listeners) managed by `ui/js/views/talk.js`.
+  rendered by `WallTile.svelte` from `talkState`, both wired to
+  `ui/js/views/talk.js`'s mic/session state machine.
   Capture uses `AudioWorklet` (`ui/js/util/talk-processor.js`, ~20 ms batches)
   with a `ScriptProcessor` fallback when AudioWorklet is unavailable.
   Note: WebSocket over HTTP/3 fails behind Caddy —
@@ -779,10 +780,17 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   skeleton, sidebar, topbar (user menu, Live/Playback tabs, theme button),
   server-status, Users/account, Cameras, device-authorization, schedules and
   camera-wizard panels; the remaining views are still the vanilla ES modules,
-  migrated screen by screen. `Sidebar.svelte` renders `sidebarState`;
+  migrated screen by screen. `OverlayHost.svelte` conditionally renders the
+  Users/Cameras/Status/device-auth full-screen overlays from
+  `appState.overlay` (`ui/js/state.svelte.js`, mirrored by `state.setOverlay`)
+  and `deviceAuthState.visible`, making the background app inert; the
+  controllers no longer hide static sections. `GlobalTopbarControls.svelte`
+  renders ThemeToggle + UserMenu in whichever topbar is active (Shell hides
+  its copy while an overlay is open) instead of reparenting one DOM node.
+  `Sidebar.svelte` renders `sidebarState`;
   `sidebar.js` keeps the fetch, thumbnail cache/refresh timer, status bridge
   and click API. `StatusBody.svelte` renders `statusState`; `status.js` keeps
-  the fetch/poll lifecycle and overlay enter/exit. `UsersView.svelte` renders
+  the fetch/poll lifecycle. `UsersView.svelte` renders
   `usersState` and its Svelte New-user/change-password modals; `users.js` keeps
   the API actions, prompt/confirm dialogs and overlay enter/exit.
   `CamerasView.svelte`
@@ -790,21 +798,39 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   wizard open/close. `CameraWizard.svelte` owns the five-step form/probe/review
   state and its modal wrapper/focus trap/backdrop; `saveCamera()` remains in
   `cameras.js`. `DeviceAuthView.svelte`
-  renders `deviceAuthState`; `device-auth.js` keeps the countdown/API/overlay
-  lifecycle. `SchedulesModal.svelte` renders `schedulesState` (including its
+  renders `deviceAuthState`; `device-auth.js` keeps the countdown/API
+  lifecycle (visibility via `deviceAuthState.visible`). `SchedulesModal.svelte` renders `schedulesState` (including its
   modal open state); `schedules.js` keeps the list/API/dialog lifecycle and
   `populateScheduleSelect`.
   `HelpOverlay.svelte` renders `helpState`; `help.js` keeps the shortcut keys
-  and fullscreen action. `UpgradePrompt.svelte` renders `upgradeState`;
+  and fullscreen action. `StatusView.svelte` renders the server-status topbar
+  and body (back/refresh wired directly to `status.js`); `StatusBody.svelte`
+  renders the snapshot itself. `Shell.svelte` owns the sidebar collapse/drawer
+  classes and scrim from `sidebarState`, with `app-shell.js` exposing the
+  toggle helpers and `--sidebar-w` sync. `UpgradePrompt.svelte` renders `upgradeState`;
   `upgrade-prompt.js` keeps the Android UA detection and manifest fetch.
   `SettingsModal.svelte` renders `settingsState`; `camera-settings.js` keeps
   the capability gating, API calls and modal lifecycle. `PtzOverlay.svelte` /
-  `PtzPanel.svelte` render `ptzState`; `ptz.js` keeps the state transitions,
-  drag/position persistence, privacy API and keyboard PTZ. The topbar
+  `PtzPanel.svelte` render `ptzState`; `PtzOverlay.svelte` owns the desktop
+  header drag, clamping and persisted position, while `ptz.js` keeps the
+  state transitions, privacy API and keyboard PTZ. The topbar
   talk/settings/privacy buttons are reactive in `Shell.svelte` (fed by
   `talkState`, `settingsState` and `ptzState`); `talk.js` keeps the mic and
-  session state machine plus the per-tile trigger in the rendered wall.
-  `Toaster.svelte` renders `toasts`; `toast.js` is the compatibility wrapper.
+  session state machine, while the armed talk trigger renders in
+  `WallTile.svelte`. Tile action controls (mute, clip recording, snapshot,
+  fullscreen) and tile overlays (buffering/loading, no-recording/gap, VOD
+  error with retry, live placeholders) render from the reactive `tileUi`
+  store in `wall.svelte.js`; buttons call `tileAction()` in `wall.js` and
+  overlays use `setTileOverlay()`/`retryTile()`. Media modules never replace
+  the `<video>` with message nodes. `PlaybackBar.svelte` wires its transport
+  buttons, speed controls, jump/share/live actions and the playback clock
+  directly to the exported actions in `playback.js`; on mount it also owns
+  the timeline canvas pointer/wheel/hover wiring (`setupPlaybackCanvas`) and
+  playback keyboard shortcuts (`initPlaybackKeys`), each with cleanup.
+  `UserMenu.svelte` owns its action wiring directly (account/users/cameras/
+  status overlays, help and logout) instead of registering DOM listeners from
+  the controllers. `Toaster.svelte` renders `toasts`; `toast.js` is the
+  compatibility wrapper.
   `DialogHost.svelte` renders `dialogState`; `dialog.js` keeps the unchanged
   promise API (`alertModal`/`confirmModal`/`promptModal`).
 - Only `go/static/.gitkeep` is tracked: `go:embed` cannot match an empty
@@ -904,8 +930,8 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   a tile paused inside a gap would misreport the state).
   Auth: every playlist/init/segment request needs the Bearer
   token (use hls.js `xhrSetup`). Audio: the tile's mute button works in
-  playback too — the choice lives on the tile (`data-audio`, read by
-  `tileMuted`), not on its `<video>`, which playback replaces on every
+  playback too — the choice lives in the reactive `tileUi[camId].muted` store
+  (read by `tileMuted`), not on its `<video>`, which playback replaces on every
   seek/gap/retry. Taking a tile into playback closes its live connection
   (`stopTileLive`): the timeline puts tiles live while its cursor sits at
   "now", and that connection used to keep running under the recording.

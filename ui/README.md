@@ -8,11 +8,13 @@ The login (`src/Login.svelte`), the forced-password screen
 (`src/ForcePassword.svelte`), the app-shell skeleton (`src/Shell.svelte`), the
 sidebar (`src/Sidebar.svelte`), the user menu (`src/UserMenu.svelte`), the
 Live/Playback tabs (`src/ViewTabs.svelte`), the theme button
-(`src/ThemeToggle.svelte`), the server-status panel
-(`src/StatusBody.svelte`/`src/StatusDot.svelte`, with the low-disk banner in
-`src/DiskAlert.svelte`), the Users/account (`src/UsersView.svelte`) and
-Cameras (`src/CamerasView.svelte`) panels, the device-authorization screen
-(`src/DeviceAuthView.svelte`), the schedules manager
+(`src/ThemeToggle.svelte`), the shared topbar controls
+(`src/GlobalTopbarControls.svelte`), the server-status panel
+(`src/StatusView.svelte`/`src/StatusBody.svelte`/`src/StatusDot.svelte`, with
+the low-disk banner in `src/DiskAlert.svelte`), the Users/account
+(`src/UsersView.svelte`) and Cameras (`src/CamerasView.svelte`) panels, the
+device-authorization screen (`src/DeviceAuthView.svelte`), the full-screen
+overlay host (`src/OverlayHost.svelte`), the schedules manager
 (`src/SchedulesModal.svelte`), the camera create/edit wizard
 (`src/CameraWizard.svelte`), the help overlay (`src/HelpOverlay.svelte`), the Android upgrade banner
 (`src/UpgradePrompt.svelte`), the camera live-settings dialog
