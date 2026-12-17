@@ -4,6 +4,9 @@ import {
 import { getState } from "../state.js";
 import { confirmModal } from "../ui/dialog.js";
 import { closeOverlayViews } from "./app-shell.js";
+import { loadSidebar, invalidateSidebar } from "./sidebar.js";
+import { loadWall } from "./wall.js";
+import { openSchedules } from "./schedules.js";
 import { t } from "../i18n.js";
 import { deleteCachedThumb } from "../util/thumb-cache.js";
 import { camerasState } from "./cameras.svelte.js";
@@ -67,9 +70,7 @@ export async function saveCamera(body) {
 }
 
 export function openCamerasSchedules() {
-  // Imported lazily to keep the camera list's initial graph small; the
-  // schedules manager is another modal.
-  import("./schedules.js").then(({ openSchedules }) => openSchedules());
+  openSchedules();
 }
 
 export async function cameraAction(c, act) {
@@ -104,12 +105,8 @@ export async function cameraAction(c, act) {
 // refreshUnderlyingViews rebuilds the sidebar and wall (behind the cameras
 // view) so a created/deleted camera shows up when the user goes back.
 async function refreshUnderlyingViews() {
-  const [{ loadSidebar, invalidateSidebar }, wall] = await Promise.all([
-    import("./sidebar.js"),
-    import("./wall.js"),
-  ]);
   invalidateSidebar();
   await loadSidebar();
   const mode = getState().viewMode;
-  if (mode === "live" || mode === "playback") wall.loadWall(mode);
+  if (mode === "live" || mode === "playback") loadWall(mode);
 }

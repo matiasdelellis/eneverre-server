@@ -1,4 +1,5 @@
 import { helpState } from "./help.svelte.js";
+import { tileAction } from "../views/wall.js";
 
 // Shortcut/gesture help overlay plus the global `f` (fullscreen) shortcut.
 // Opened with `?` or from the user menu; closed with Esc, the close button, or
@@ -52,8 +53,7 @@ export function initHelp() {
       const tile = focusedTile();
       if (!tile) return;
       e.preventDefault();
-      const camId = tile.dataset.id;
-      import("../views/wall.js").then(({ tileAction }) => tileAction({ id: camId }, tile, "mute"));
+      tileAction({ id: tile.dataset.id }, tile, "mute");
     }
   });
 }

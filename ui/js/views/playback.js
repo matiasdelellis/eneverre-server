@@ -4,7 +4,7 @@ import { getState } from "../state.js";
 import { toast } from "../ui/toast.js";
 import { Timeline } from "../../timeline.js";
 import { t, getLang } from "../i18n.js";
-import { tileMuted, stopTileLive } from "./wall.js";
+import { setTileMode, tileMuted, stopTileLive } from "./wall.js";
 import { playbackBarState } from "./playback.svelte.js";
 import {
   clearTileOverlay,
@@ -490,16 +490,10 @@ export async function buildPlaybackTimeline(filtered) {
     // just torn down.
     setPlayButtonState(true);
     updatePlaybackClock(Date.now());
-    // Lazy-load the wall module to break the wall <-> playback import
-    // cycle. The wall module is always already loaded by the time the
-    // live callback fires (this buildPlaybackTimeline() was called from
-    // wall.js), so the import resolves synchronously in practice.
-    import("./wall.js").then(({ setTileMode }) => {
-      for (const cam of pbCams) {
-        const tile = $(`#wall .wall-tile[data-id="${CSS.escape(cam.id)}"]`);
-        if (tile) setTileMode(tile, cam, "live");
-      }
-    });
+    for (const cam of pbCams) {
+      const tile = $(`#wall .wall-tile[data-id="${CSS.escape(cam.id)}"]`);
+      if (tile) setTileMode(tile, cam, "live");
+    }
   });
 
   let initMsec;
@@ -549,17 +543,6 @@ export async function buildPlaybackTimeline(filtered) {
   };
 
   return { initMsec, hasRecording };
-}
-
-// Lazy accessor for the wall module — kept for callers that want a
-// stable import surface, but the live callback above uses a direct
-// dynamic import.
-let _wallModule = null;
-export async function ensureWall() {
-  if (!_wallModule) {
-    _wallModule = await import("./wall.js");
-  }
-  return _wallModule;
 }
 
 // claimPlaybackLoad bumps pbLoadGen and returns the new value. Called by the

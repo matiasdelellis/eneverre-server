@@ -1,6 +1,7 @@
 import { $, $$ } from "../util/dom.js";
 import { tick } from "svelte";
 import { getState, setWallFilter, on, emit } from "../state.js";
+import { setViewMode } from "./app-shell.js";
 import { fetchCameras, token, apiFetch } from "../api.js";
 import { getCachedThumb } from "../util/thumb-cache.js";
 import { loadSidebar, updateSidebarActive, publishLiveThumb } from "./sidebar.js";
@@ -592,7 +593,6 @@ export async function loadWall(mode = "live") {
   const anyPlayback = cams.some((c) => c.capabilities?.playback);
   $("#view-tabs-shell").hidden = !anyPlayback;
   if (mode === "playback" && !anyPlayback) {
-    const { setViewMode } = await import("./app-shell.js");
     setViewMode("live"); // re-enters loadWall("live"); this invocation stops here
     return;
   }
@@ -706,7 +706,7 @@ export function initWall() {
     // Warm the shared camera cache in the background (privacy/schedule_off/
     // connection may have changed while hidden) so the next render is fresh;
     // resuming doesn't wait on it.
-    import("../api.js").then(({ fetchCameras }) => fetchCameras()).catch(() => {});
+    fetchCameras().catch(() => {});
   });
 
   // Reload the wall (or just refresh the sidebar highlight) when the

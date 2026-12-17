@@ -17,7 +17,9 @@ import { sidebarState } from "./sidebar.svelte.js";
 import { deviceAuthState } from "./device-auth.svelte.js";
 import { appState } from "../state.svelte.js";
 import { closeUserMenu, refreshUserMenu } from "../ui/user-menu.js";
-import { showLogin } from "./login.js";
+import { finishBoot, showLogin } from "./login.js";
+import { hidePtzModal, updatePtzModal } from "./ptz.js";
+import { disarm } from "./talk.js";
 import { can } from "../util/role.js";
 
 const PB_DEFAULT_INTERVAL = 6 * 60 * 60 * 1000; // timeline window: 6 hours
@@ -42,10 +44,10 @@ export function setViewMode(mode) {
   // "viewMode" event emitted by setViewModeState() and paints its own active
   // class / aria-selected / role visibility.
   if (mode === "live" || mode === "playback") {
-    // Lazy-load: avoids the wall/playback <-> app-shell cycle.
-    Promise.all([import("./wall.js"), import("./ptz.js")]).then(([wall, ptz]) => {
+    // Lazy-load wall.js to avoid the wall <-> app-shell import cycle.
+    import("./wall.js").then((wall) => {
       wall.loadWall(mode);
-      ptz.updatePtzModal();
+      updatePtzModal();
     });
   }
 }
@@ -65,8 +67,6 @@ export async function logout(silent = false) {
   const [
     { destroyWall, resetWall },
     { teardownPlaybackTimeline },
-    { hidePtzModal },
-    { disarm },
     { exitUsersView },
     { exitCamerasView },
     { exitStatusView, stopDiskAlertPolling },
@@ -75,8 +75,6 @@ export async function logout(silent = false) {
   ] = await Promise.all([
     import("./wall.js"),
     import("./playback.js"),
-    import("./ptz.js"),
-    import("./talk.js"),
     import("./users.js"),
     import("./cameras.js"),
     import("./status.js"),
@@ -324,8 +322,6 @@ export async function showApp() {
   // The user menu is a Svelte component; refreshUserMenu mutates its store,
   // which also controls the wrapper's hidden state.
   refreshUserMenu(u);
-  // finishBoot is in login.js but works without import cycle; re-import.
-  const { finishBoot } = await import("./login.js");
   finishBoot();
   const pending = sessionGet(USERCODE_KEY);
   const pendingName = sessionGet(USERCODE_NAME_KEY);

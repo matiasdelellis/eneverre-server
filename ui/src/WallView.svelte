@@ -4,9 +4,9 @@
   import { icon } from "../js/ui/icons.js";
   import { t } from "../js/i18n.js";
   import WallTile from "./WallTile.svelte";
+  import { loadWall } from "../js/views/wall.js";
 
-  async function retry() {
-    const { loadWall } = await import("../js/views/wall.js");
+  function retry() {
     loadWall(getState().viewMode === "playback" ? "playback" : "live");
   }
 </script>

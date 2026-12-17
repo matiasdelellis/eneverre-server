@@ -3,6 +3,7 @@
   import { t } from "../js/i18n.js";
   import { loadJson, saveJson, USER_KEY } from "../js/util/storage.js";
   import { appState } from "../js/state.svelte.js";
+  import { showApp } from "../js/views/app-shell.js";
   import PasswordInput from "./PasswordInput.svelte";
 
   let current = $state(appState.forceCurrentPassword || "");
@@ -34,8 +35,6 @@
         saveJson(USER_KEY, u);
       }
       appState.forceCurrentPassword = "";
-      // Dynamic import avoids a static app-shell <-> force-password cycle.
-      const { showApp } = await import("../js/views/app-shell.js");
       showApp();
     } catch (err) {
       error = err.message || t("force-pw.error");

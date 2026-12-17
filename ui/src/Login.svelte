@@ -1,5 +1,6 @@
 <script>
   import { api } from "../js/api.js";
+  import { showApp } from "../js/views/app-shell.js";
   import PasswordInput from "./PasswordInput.svelte";
   import { t, getSupportedLangs, getLang, setLang, langName } from "../js/i18n.js";
   import {
@@ -41,7 +42,6 @@
         showForcePasswordChange(password);
         return;
       }
-      const { showApp } = await import("../js/views/app-shell.js");
       showApp();
     } catch (err) {
       error = err.message || t("login.failed");
