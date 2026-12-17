@@ -32,31 +32,7 @@
   </div>
 
   <div id="ptz-root"></div>
-
-  <section id="device-auth-view" class="users-view" hidden>
-    <div id="device-auth-view-svelte"></div>
-  </section>
-
-  <section id="status-view" class="users-view" hidden>
-    <header class="topbar">
-      <button id="status-back" class="ghost" data-icon="arrow-left"><span class="back-label">Back to Live</span></button>
-      <strong id="status-view-title" data-i18n="status.title">Server status</strong>
-      <span class="grow"></span>
-      <button id="status-refresh" class="ghost" data-i18n="status.refresh">Refresh</button>
-    </header>
-    <div class="users-body">
-      <!-- StatusBody.svelte is mounted here by src/main.js. -->
-      <div id="status-body"></div>
-    </div>
-  </section>
-
-  <section id="users-view" class="users-view" hidden>
-    <div id="users-view-svelte"></div>
-  </section>
-
-  <section id="cameras-view" class="users-view" hidden>
-    <div id="cameras-view-svelte"></div>
-  </section>
+  <div id="overlay-root"></div>
 
   <div id="cam-wizard-svelte"></div>
 

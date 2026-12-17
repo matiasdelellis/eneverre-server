@@ -4,9 +4,8 @@
 
 import { loadJson, USER_KEY } from "../util/storage.js";
 import { fetchStatus } from "../api.js";
-import { moveGlobalControlsTo, closeOverlayViews, backLabel } from "./app-shell.js";
-import { closeUserMenu } from "../ui/user-menu.js";
-import { setOverlay } from "../state.js";
+import { closeOverlayViews } from "./app-shell.js";
+import { getState, setOverlay } from "../state.js";
 import { t } from "../i18n.js";
 import { statusState, diskAlertState } from "./status.svelte.js";
 
@@ -70,6 +69,10 @@ async function load() {
   }
 }
 
+export function refreshStatusView() {
+  return load();
+}
+
 export function enterStatusView() {
   if (!isAdmin()) {
     // A non-admin followed a ?view=status link (shared, or bookmarked before
@@ -80,12 +83,7 @@ export function enterStatusView() {
     return;
   }
   closeOverlayViews(); // never stack on top of Users/Cameras
-  document.getElementById("app").hidden = true;
-  const v = document.getElementById("status-view");
-  v.hidden = false;
-  const backEl = v.querySelector("#status-back .back-label");
-  if (backEl) backEl.textContent = backLabel();
-  moveGlobalControlsTo(v.querySelector("header.topbar"));
+  statusState.backMode = getState().viewMode === "playback" ? "playback" : "live";
   load();
   // Auto-refresh while the panel is open so an operator watching a purge sees
   // free space climb without clicking Refresh.
@@ -94,23 +92,11 @@ export function enterStatusView() {
 }
 
 export function exitStatusView() {
-  const v = document.getElementById("status-view");
-  if (v) v.hidden = true;
-  moveGlobalControlsTo(document.querySelector("#app .app-main header.topbar"));
-  document.getElementById("app").hidden = false;
   if (viewTimer) {
     clearInterval(viewTimer);
     viewTimer = null;
   }
 }
 
-export function initStatus() {
-  document.getElementById("status-btn")?.addEventListener("click", () => {
-    closeUserMenu();
-    setOverlay("status");
-  });
-  document.getElementById("status-back")?.addEventListener("click", () => setOverlay(null));
-  document.getElementById("status-refresh")?.addEventListener("click", () => load());
-  // The disk-alert button is now rendered by DiskAlert.svelte.
-  // Language switches repaint the Svelte labels/data without a refetch.
-}
+// The panel's topbar/back/refresh are wired in StatusView.svelte.
+// Language switches repaint the Svelte labels/data without a refetch.

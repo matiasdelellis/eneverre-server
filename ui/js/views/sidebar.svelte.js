@@ -11,6 +11,10 @@ export const sidebarState = $state({
   cams: [],
   order: loadLocationOrder(),
   activeFilter: { type: "none" },
+  // Shell chrome state (owned by app-shell.js, rendered by Shell.svelte):
+  // desktop icon-rail collapse + mobile slide-in drawer.
+  collapsed: false,
+  drawerOpen: false,
 });
 
 function loadLocationOrder() {

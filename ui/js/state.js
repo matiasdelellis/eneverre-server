@@ -1,4 +1,5 @@
 import { get, set, remove, WALL_FILTER_KEY, SIDEBAR_KEY } from "./util/storage.js";
+import { appState } from "./state.svelte.js";
 
 const state = {
   viewMode: "live",
@@ -75,6 +76,7 @@ export function setLastPtzCam(cam) {
 export function setOverlay(v) {
   if (state.overlay === v) return;
   state.overlay = v;
+  appState.overlay = v;
   emit("overlay", v);
 }
 
@@ -84,5 +86,6 @@ export function resetOnLogout() {
   state.camerasCache = null;
   state.lastPtzCam = null;
   state.overlay = null;
+  appState.overlay = null;
   remove(WALL_FILTER_KEY);
 }

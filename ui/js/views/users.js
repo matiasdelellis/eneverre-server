@@ -2,9 +2,8 @@ import { loadJson, saveJson, USER_KEY } from "../util/storage.js";
 import { api } from "../api.js";
 import { blankToNull, displayName } from "../util/format.js";
 import { confirmModal, promptModal } from "../ui/dialog.js";
-import { setOverlay } from "../state.js";
-import { refreshUserMenu, closeUserMenu } from "../ui/user-menu.js";
-import { moveGlobalControlsTo, closeOverlayViews } from "./app-shell.js";
+import { refreshUserMenu } from "../ui/user-menu.js";
+import { closeOverlayViews } from "./app-shell.js";
 import { t } from "../i18n.js";
 import { usersState } from "./users.svelte.js";
 
@@ -37,10 +36,6 @@ export function me() {
 //      admins; a non-admin who somehow requests it falls back to "account".
 export function enterUsersView(mode = "account") {
   closeOverlayViews(); // never stack on top of the Cameras panel
-  document.getElementById("app").hidden = true;
-  const v = document.getElementById("users-view");
-  v.hidden = false;
-  moveGlobalControlsTo(v.querySelector("header.topbar"));
   const meData = me();
   const manage = mode === "manage" && !!meData && meData.is_admin;
   usersState.mode = manage ? "manage" : "account";
@@ -58,12 +53,6 @@ export function enterUsersView(mode = "account") {
 }
 
 export function exitUsersView() {
-  const v = document.getElementById("users-view");
-  if (v) v.hidden = true;
-  // Hand the global topbar controls (theme + user menu) back to the main app's
-  // topbar before showing it, so the user can reach them.
-  moveGlobalControlsTo(document.querySelector("#app .app-main header.topbar"));
-  document.getElementById("app").hidden = false;
   usersState.modal = null;
 }
 
@@ -287,9 +276,5 @@ export async function openMyNameModal() {
   }
 }
 
-// "Update password" (My account) lives in UsersView.svelte.
-
-export function initUsers() {
-  document.getElementById("account-btn")?.addEventListener("click", () => { closeUserMenu(); setOverlay("account"); });
-  document.getElementById("users-btn")?.addEventListener("click", () => { closeUserMenu(); setOverlay("users"); });
-}
+// "Update password" (My account) lives in UsersView.svelte. The user-menu
+// entries that open this panel are wired directly in UserMenu.svelte.

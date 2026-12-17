@@ -4,6 +4,7 @@
   import { icon } from "../js/ui/icons.js";
   import { setOverlay } from "../js/state.js";
   import { backLabel } from "../js/views/app-shell.js";
+  import GlobalTopbarControls from "./GlobalTopbarControls.svelte";
   import {
     cameraAction,
     openCamerasSchedules,
@@ -32,6 +33,7 @@
   <span class="grow"></span>
   <button id="cameras-schedules" class="ghost" onclick={openCamerasSchedules}>{t("cameras.schedules")}</button>
   <button id="cameras-new" class="primary" onclick={openNewCameraWizard}>{t("cameras.add")}</button>
+  <GlobalTopbarControls />
 </header>
 
 <div class="users-body">

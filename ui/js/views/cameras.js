@@ -1,26 +1,16 @@
 import {
   createCamera, updateCamera, getCameraConfig, deleteCamera, invalidateCameras, fetchCameras,
 } from "../api.js";
-import { getState, setOverlay } from "../state.js";
+import { getState } from "../state.js";
 import { confirmModal } from "../ui/dialog.js";
-import { closeUserMenu } from "../ui/user-menu.js";
-import { moveGlobalControlsTo, closeOverlayViews } from "./app-shell.js";
+import { closeOverlayViews } from "./app-shell.js";
 import { t } from "../i18n.js";
 import { registerModalEsc } from "../util/modal-esc.js";
 import { deleteCachedThumb } from "../util/thumb-cache.js";
 import { camerasState } from "./cameras.svelte.js";
 
-function isCamerasViewOpen() {
-  const v = document.getElementById("cameras-view");
-  return v && !v.hidden;
-}
-
 export function enterCamerasView() {
-  if (isCamerasViewOpen()) return;
   closeOverlayViews(); // never stack on top of the Users panel
-  document.getElementById("app").hidden = true;
-  document.getElementById("cameras-view").hidden = false;
-  moveGlobalControlsTo(document.querySelector("#cameras-view header.topbar"));
   camerasState.status = "";
   camerasState.statusKind = "error";
   camerasState.list = null;
@@ -28,13 +18,7 @@ export function enterCamerasView() {
 }
 
 export function exitCamerasView() {
-  const v = document.getElementById("cameras-view");
-  if (v) v.hidden = true;
   closeCameraWizard();
-  // Hand the global topbar controls (theme + user menu) back to the main
-  // app's topbar before showing it.
-  moveGlobalControlsTo(document.querySelector("#app .app-main header.topbar"));
-  document.getElementById("app").hidden = false;
 }
 
 function setStatus(msg, kind) {
@@ -133,5 +117,4 @@ async function refreshUnderlyingViews() {
 
 export function initCameras() {
   registerModalEsc("#cam-wizard-modal", closeCameraWizard);
-  document.getElementById("cameras-btn")?.addEventListener("click", () => { closeUserMenu(); setOverlay("cameras"); });
 }

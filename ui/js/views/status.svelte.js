@@ -3,6 +3,7 @@
 export const statusState = $state({
   data: null,
   error: "",
+  backMode: "live", // main view underneath: "live" | "playback"
 });
 
 export const diskAlertState = $state({

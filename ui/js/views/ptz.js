@@ -1,5 +1,3 @@
-import { $ } from "../util/dom.js";
-import { get, set } from "../util/storage.js";
 import { getState, setLastPtzCam, on } from "../state.js";
 import { api, fetchCameras, invalidateCameras } from "../api.js";
 import { alertModal } from "../ui/dialog.js";
@@ -16,7 +14,6 @@ import { ptzState } from "./ptz.svelte.js";
 // camera's full range, so a single tap can never command more than a half
 // revolution in either axis.
 const STEP_DEG = 10;
-const PTZ_MODAL_POS_KEY = "eneverre.ptzModalPos";
 
 // videoClickToPanTilt maps a point in viewport coordinates (a double-click on
 // a live video tile) to the relative pan/tilt in degrees that would bring
@@ -55,67 +52,17 @@ export async function centerOnVideoPoint(cam, video, clientX, clientY) {
   await api(`/api/camera/${encodeURIComponent(cam.id)}/ptz/move?pan=${delta.pan}&tilt=${delta.tilt}`, { method: "POST" });
 }
 
-let ptzModalDrag = null;
-
-function loadPtzModalPos() {
-  try {
-    const raw = get(PTZ_MODAL_POS_KEY);
-    if (!raw) return null;
-    const pos = JSON.parse(raw);
-    if (typeof pos.left === "number" && typeof pos.top === "number") return pos;
-  } catch {}
-  return null;
-}
-
-function savePtzModalPos(left, top) {
-  try { set(PTZ_MODAL_POS_KEY, JSON.stringify({ left, top })); } catch {}
-}
-
-function isMobileViewport() {
-  return window.matchMedia && window.matchMedia("(max-width: 900px)").matches;
-}
-
-function applyPtzModalPos() {
-  const modal = $("#ptz-modal");
-  if (!modal) return;
-  // On mobile the modal is a bottom sheet anchored to the viewport —
-  // any persisted left/top from a previous desktop session would push
-  // it off-screen. Clear the inline styles and let the mobile media
-  // query take over.
-  if (isMobileViewport()) {
-    modal.style.left = "";
-    modal.style.top = "";
-    return;
-  }
-  let pos = loadPtzModalPos();
-  if (!pos) {
-    const rect = modal.getBoundingClientRect();
-    pos = {
-      left: Math.max(8, window.innerWidth - rect.width - 16),
-      top: Math.max(8, 80),
-    };
-  }
-  const rect = modal.getBoundingClientRect();
-  pos.left = Math.min(Math.max(8, pos.left), window.innerWidth - rect.width - 8);
-  pos.top = Math.min(Math.max(8, pos.top), window.innerHeight - rect.height - 8);
-  modal.style.left = pos.left + "px";
-  modal.style.top = pos.top + "px";
-}
-
-// The modal and its pad are PtzOverlay.svelte / PtzPanel.svelte; this module
-// owns the open state, the drag/position persistence and the topbar actions.
+// The modal, its pad and the header drag/position persistence are
+// PtzOverlay.svelte / PtzPanel.svelte; this module owns the open state and the
+// topbar actions.
 export function showPtzModal(cam) {
   ptzState.cam = cam;
   ptzState.open = true;
   setPtzFab(false);
-  // The element is rendered by Svelte; wait one frame so it is laid out
-  // (display:none → block) before measuring it for the persisted position.
-  requestAnimationFrame(applyPtzModalPos);
 }
 
 export function hidePtzModal() {
   ptzState.open = false;
-  ptzModalDrag = null;
   setPtzFab(ptzFabVisible());
 }
 
@@ -222,63 +169,6 @@ async function togglePrivacy(cam) {
   }
 }
 
-function initPtzDrag() {
-  const ptzHandle = $("#ptz-modal-handle");
-  if (!ptzHandle) return;
-  const startDrag = (e) => {
-    const modal = $("#ptz-modal");
-    if (!modal || modal.hidden) return;
-    // Drag-to-move is desktop-only: the mobile layout anchors the
-    // modal to the bottom of the viewport.
-    if (isMobileViewport()) return;
-    const point = e.touches ? e.touches[0] : e;
-    const rect = modal.getBoundingClientRect();
-    ptzModalDrag = {
-      startX: point.clientX,
-      startY: point.clientY,
-      originLeft: rect.left,
-      originTop: rect.top,
-    };
-    modal.classList.add("dragging");
-    e.preventDefault();
-  };
-  const moveDrag = (e) => {
-    if (!ptzModalDrag) return;
-    const point = e.touches ? e.touches[0] : e;
-    const modal = $("#ptz-modal");
-    const left = ptzModalDrag.originLeft + (point.clientX - ptzModalDrag.startX);
-    const top = ptzModalDrag.originTop + (point.clientY - ptzModalDrag.startY);
-    const w = modal.offsetWidth;
-    const h = modal.offsetHeight;
-    const clampedLeft = Math.min(Math.max(0, left), window.innerWidth - w);
-    const clampedTop = Math.min(Math.max(0, top), window.innerHeight - h);
-    modal.style.left = clampedLeft + "px";
-    modal.style.top = clampedTop + "px";
-    if (!e.touches) e.preventDefault();
-  };
-  const endDrag = () => {
-    if (!ptzModalDrag) return;
-    const modal = $("#ptz-modal");
-    if (modal) {
-      modal.classList.remove("dragging");
-      const left = parseInt(modal.style.left, 10);
-      const top = parseInt(modal.style.top, 10);
-      if (!Number.isNaN(left) && !Number.isNaN(top)) savePtzModalPos(left, top);
-    }
-    ptzModalDrag = null;
-  };
-  ptzHandle.addEventListener("mousedown", startDrag);
-  document.addEventListener("mousemove", moveDrag);
-  document.addEventListener("mouseup", endDrag);
-  ptzHandle.addEventListener("touchstart", startDrag, { passive: false });
-  document.addEventListener("touchmove", moveDrag, { passive: false });
-  document.addEventListener("touchend", endDrag);
-  document.addEventListener("touchcancel", endDrag);
-  window.addEventListener("resize", () => {
-    if (!$("#ptz-modal")?.hidden) applyPtzModalPos();
-  });
-}
-
 function initPtzKeyboard() {
   // Key-repeat coalescing: holding an arrow fires the OS key-repeat rate
   // (~15-30/s), which used to mean one POST per repeat — a storm of requests
@@ -310,7 +200,7 @@ function initPtzKeyboard() {
   document.addEventListener("keydown", async (e) => {
     const { viewMode, wallFilter, lastPtzCam } = getState();
     const tgt = e.target;
-    if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.isContentEditable)) return;
+    if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.tagName === "SELECT" || tgt.isContentEditable)) return;
 
     // Playback mode: + / - zoom timeline. preventDefault synchronously (before
     // the dynamic import resolves) so the key never triggers a browser default.
@@ -354,29 +244,9 @@ function initPtzKeyboard() {
 
 export function initPtz() {
   registerModalEsc("#ptz-modal", hidePtzModal);
-  initPtzDrag();
   initPtzKeyboard();
   // Re-render the PTZ panel when the wall filter changes (e.g. clicking
   // a different cam in the sidebar) or after the wall re-renders its tiles.
   on("wallFilter", () => updatePtzModal());
   on("wallRendered", () => updatePtzModal());
-
-  // When the viewport crosses the mobile breakpoint, drop any persisted
-  // desktop position so the bottom-sheet layout can take over without
-  // stale inline `left`/`top` values fighting the media query.
-  if (window.matchMedia) {
-    const mq = window.matchMedia("(max-width: 900px)");
-    const onChange = (e) => {
-      const modal = $("#ptz-modal");
-      if (!modal) return;
-      if (e.matches) {
-        modal.style.left = "";
-        modal.style.top = "";
-      } else if (ptzState.open) {
-        applyPtzModalPos();
-      }
-    };
-    if (mq.addEventListener) mq.addEventListener("change", onChange);
-    else if (mq.addListener) mq.addListener(onChange);
-  }
 }

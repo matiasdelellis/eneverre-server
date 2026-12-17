@@ -8,6 +8,7 @@
   import { icon } from "../js/ui/icons.js";
   import { setOverlay } from "../js/state.js";
   import { backLabel } from "../js/views/app-shell.js";
+  import GlobalTopbarControls from "./GlobalTopbarControls.svelte";
   import {
     changeUserRole,
     runUserAction,
@@ -152,6 +153,7 @@
   {#if manage}
     <button id="users-new" class="primary" onclick={openNewUser}>{t("users.new")}</button>
   {/if}
+  <GlobalTopbarControls />
 </header>
 
 <div class="users-body">

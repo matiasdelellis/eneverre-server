@@ -3,6 +3,9 @@
   import { closeUserMenu, menuState } from "../js/ui/user-menu.svelte.js";
   import { getSupportedLangs, getLang, setLang, langName, t } from "../js/i18n.js";
   import { effectiveTheme, toggleTheme } from "../js/ui/theme.js";
+  import { setOverlay } from "../js/state.js";
+  import { openHelp } from "../js/ui/help.js";
+  import { logout } from "../js/views/app-shell.js";
 
   let themeLabel = $state("");
 
@@ -26,6 +29,21 @@
   function chooseTheme() {
     toggleTheme();
     closeUserMenu();
+  }
+
+  function chooseOverlay(name) {
+    closeUserMenu();
+    setOverlay(name);
+  }
+
+  function chooseHelp() {
+    closeUserMenu();
+    openHelp();
+  }
+
+  function doLogout() {
+    closeUserMenu();
+    logout(false);
   }
 
   function onWindowClick(e) {
@@ -57,16 +75,16 @@
   </button>
   <ul id="user-menu-list" class="user-menu-list" role="menu" hidden={!menuState.open}>
     <li role="none">
-      <button id="account-btn" class="user-menu-item" role="menuitem">{t("menu.account")}</button>
+      <button id="account-btn" class="user-menu-item" role="menuitem" onclick={() => chooseOverlay("account")}>{t("menu.account")}</button>
     </li>
     <li role="none">
-      <button id="users-btn" class="user-menu-item" role="menuitem" hidden={!menuState.user?.is_admin}>{t("menu.manage_users")}</button>
+      <button id="users-btn" class="user-menu-item" role="menuitem" hidden={!menuState.user?.is_admin} onclick={() => chooseOverlay("users")}>{t("menu.manage_users")}</button>
     </li>
     <li role="none">
-      <button id="cameras-btn" class="user-menu-item" role="menuitem" hidden={!menuState.user?.is_admin}>{t("menu.manage_cameras")}</button>
+      <button id="cameras-btn" class="user-menu-item" role="menuitem" hidden={!menuState.user?.is_admin} onclick={() => chooseOverlay("cameras")}>{t("menu.manage_cameras")}</button>
     </li>
     <li role="none">
-      <button id="status-btn" class="user-menu-item" role="menuitem" hidden={!menuState.user?.is_admin}>{t("menu.server_status")}</button>
+      <button id="status-btn" class="user-menu-item" role="menuitem" hidden={!menuState.user?.is_admin} onclick={() => chooseOverlay("status")}>{t("menu.server_status")}</button>
     </li>
     <li role="none" class="user-menu-item-sm" hidden>
       <button id="theme-toggle-menu" class="user-menu-item" role="menuitem" onclick={chooseTheme}>
@@ -75,7 +93,7 @@
     </li>
     <!-- The overlay was reachable only by pressing "?", i.e. not at all on a phone. -->
     <li role="none">
-      <button id="help-btn" class="user-menu-item" role="menuitem">{t("menu.help")}</button>
+      <button id="help-btn" class="user-menu-item" role="menuitem" onclick={chooseHelp}>{t("menu.help")}</button>
     </li>
     <li role="none" class="user-menu-separator"></li>
     <li class="user-menu-heading" id="user-menu-lang-heading" aria-hidden="true">{t("menu.language")}</li>
@@ -93,7 +111,7 @@
     {/each}
     <li role="none" class="user-menu-separator"></li>
     <li role="none">
-      <button id="logout" class="user-menu-item" role="menuitem">{t("menu.logout")}</button>
+      <button id="logout" class="user-menu-item" role="menuitem" onclick={doLogout}>{t("menu.logout")}</button>
     </li>
   </ul>
 </div>

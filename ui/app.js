@@ -14,12 +14,9 @@ import { initSidebar } from "./js/views/sidebar.js";
 import { initPtz } from "./js/views/ptz.js";
 import { initTalk } from "./js/views/talk.js";
 import { initSettings } from "./js/views/camera-settings.js";
-import { initUsers } from "./js/views/users.js";
 import { initCameras } from "./js/views/cameras.js";
 import { initSchedules } from "./js/views/schedules.js";
-import { initStatus } from "./js/views/status.js";
 import { initWall } from "./js/views/wall.js";
-import { setupPlaybackBar, initPlaybackKeys } from "./js/views/playback.js";
 import { initHelp } from "./js/ui/help.js";
 import { initUpgradePrompt } from "./js/views/upgrade-prompt.js";
 
@@ -37,13 +34,9 @@ initSidebar();
 initPtz();
 initTalk();
 initSettings();
-initUsers();
 initCameras();
 initSchedules();
-initStatus();
 initWall();
-setupPlaybackBar();
-initPlaybackKeys();
 initHelp();
 // Non-blocking: shows a bottom banner on Android (TV or phone) when the
 // server has a build available. Fire-and-forget by design.

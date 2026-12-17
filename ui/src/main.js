@@ -2,10 +2,7 @@ import { mount } from "svelte";
 import Login from "./Login.svelte";
 import ForcePassword from "./ForcePassword.svelte";
 import Shell from "./Shell.svelte";
-import StatusBody from "./StatusBody.svelte";
-import UsersView from "./UsersView.svelte";
-import CamerasView from "./CamerasView.svelte";
-import DeviceAuthView from "./DeviceAuthView.svelte";
+import OverlayHost from "./OverlayHost.svelte";
 import SchedulesModal from "./SchedulesModal.svelte";
 import CameraWizard from "./CameraWizard.svelte";
 import HelpOverlay from "./HelpOverlay.svelte";
@@ -28,17 +25,8 @@ if (forcePasswordTarget) mount(ForcePassword, { target: forcePasswordTarget });
 const shellTarget = document.getElementById("app-svelte");
 if (shellTarget) mount(Shell, { target: shellTarget });
 
-const statusTarget = document.getElementById("status-body");
-if (statusTarget) mount(StatusBody, { target: statusTarget });
-
-const usersTarget = document.getElementById("users-view-svelte");
-if (usersTarget) mount(UsersView, { target: usersTarget });
-
-const camerasTarget = document.getElementById("cameras-view-svelte");
-if (camerasTarget) mount(CamerasView, { target: camerasTarget });
-
-const deviceAuthTarget = document.getElementById("device-auth-view-svelte");
-if (deviceAuthTarget) mount(DeviceAuthView, { target: deviceAuthTarget });
+const overlayTarget = document.getElementById("overlay-root");
+if (overlayTarget) mount(OverlayHost, { target: overlayTarget });
 
 const schedulesTarget = document.getElementById("schedules-modal-svelte");
 if (schedulesTarget) mount(SchedulesModal, { target: schedulesTarget });

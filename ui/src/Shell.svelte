@@ -1,7 +1,6 @@
 <script>
-  import UserMenu from "./UserMenu.svelte";
   import ViewTabs from "./ViewTabs.svelte";
-  import ThemeToggle from "./ThemeToggle.svelte";
+  import GlobalTopbarControls from "./GlobalTopbarControls.svelte";
   import Sidebar from "./Sidebar.svelte";
   import DiskAlert from "./DiskAlert.svelte";
   import { icon } from "../js/ui/icons.js";
@@ -14,26 +13,71 @@
   import { openSettings } from "../js/views/camera-settings.js";
   import PlaybackBar from "./PlaybackBar.svelte";
   import WallView from "./WallView.svelte";
+  import { sidebarState } from "../js/views/sidebar.svelte.js";
+  import { appState } from "../js/state.svelte.js";
+  import { deviceAuthState } from "../js/views/device-auth.svelte.js";
+  import {
+    closeSidebarDrawer,
+    openSidebarDrawer,
+    toggleSidebarCollapsed,
+  } from "../js/views/app-shell.js";
 
   let talkTitle = $derived(talkState.armed ? t("talk.disable") : t("talk.enable"));
   let privacyTitle = $derived(ptzState.privacyOn ? t("privacy.on") : t("privacy.enable"));
+  let collapseTitle = $derived(sidebarState.collapsed ? t("sidebar.expand") : t("sidebar.collapse"));
 </script>
 
-    <aside class="viewer-side" id="viewer-side">
+    <aside
+      class="viewer-side"
+      class:collapsed={sidebarState.collapsed}
+      class:drawer-open={sidebarState.drawerOpen}
+      id="viewer-side"
+    >
       <header class="viewer-side-header">
         <div class="brand brand-side">
           <img class="brand-icon" src="/eneverre.svg" alt="" />
           <span class="brand-text"><strong>Eneverre</strong></span>
         </div>
-        <button class="viewer-toggle" id="viewer-toggle" data-i18n-title="sidebar.collapse" title="Collapse sidebar" aria-label="Toggle sidebar" data-icon="chevron-left"></button>
-        <button class="sidebar-close" id="sidebar-close" data-i18n-title="sidebar.close" title="Close camera list" aria-label="Close camera list" data-icon="x"></button>
+        <button
+          class="viewer-toggle"
+          id="viewer-toggle"
+          title={collapseTitle}
+          aria-label={collapseTitle}
+          data-icon="chevron-left"
+          onclick={toggleSidebarCollapsed}
+        ></button>
+        <button
+          class="sidebar-close"
+          id="sidebar-close"
+          title={t("sidebar.close")}
+          aria-label={t("sidebar.close")}
+          data-icon="x"
+          onclick={closeSidebarDrawer}
+        ></button>
       </header>
       <div class="viewer-side-scroll" id="viewer-side-scroll"><Sidebar /></div>
     </aside>
-    <div class="sidebar-scrim" id="sidebar-scrim" hidden></div>
+    <!-- Clicking the mobile backdrop closes the drawer; the backdrop is not
+         in the tab order (the header close button handles keyboard users). -->
+    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+    <div
+      class="sidebar-scrim"
+      class:shown={sidebarState.drawerOpen}
+      id="sidebar-scrim"
+      aria-hidden="true"
+      hidden={!sidebarState.drawerOpen}
+      onclick={closeSidebarDrawer}
+    ></div>
     <div class="app-main">
       <header class="topbar">
-        <button id="sidebar-open" class="ghost icon-btn sidebar-open" data-i18n-title="sidebar.open" title="Open camera list" aria-label="Open camera list" data-icon="menu"></button>
+        <button
+          id="sidebar-open"
+          class="ghost icon-btn sidebar-open"
+          title={t("sidebar.open")}
+          aria-label={t("sidebar.open")}
+          data-icon="menu"
+          onclick={openSidebarDrawer}
+        ></button>
         <div id="view-tabs-shell"><ViewTabs /></div>
         <span class="grow"></span>
         <button
@@ -64,10 +108,9 @@
           aria-pressed={ptzState.privacyOn ? "true" : "false"}
           onclick={onPrivacyClick}
         >{@html icon(ptzState.privacyOn ? "camera" : "camera-off")}</button>
-        <div class="global-topbar-controls" id="global-topbar-controls">
-          <ThemeToggle />
-          <UserMenu />
-        </div>
+        {#if !appState.overlay && !deviceAuthState.visible}
+          <GlobalTopbarControls />
+        {/if}
       </header>
       <DiskAlert />
       <main>

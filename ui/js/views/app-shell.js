@@ -13,6 +13,8 @@ import {
 } from "../state.js";
 import { camerasState } from "./cameras.svelte.js";
 import { schedulesState } from "./schedules.svelte.js";
+import { sidebarState } from "./sidebar.svelte.js";
+import { deviceAuthState } from "./device-auth.svelte.js";
 import { closeUserMenu, refreshUserMenu } from "../ui/user-menu.js";
 import { showLogin } from "./login.js";
 import { can } from "../util/role.js";
@@ -299,8 +301,8 @@ function closeOverlayPanel(name) {
 function onOverlayChange(name) {
   // Close whatever was open (if any) with full cleanup, then open the new
   // panel — or just the close if the user is going back to the main view.
-  // Both happen in the same tick: the `exit*` briefly unhides `#app`, but
-  // the `enter*` (or nothing) immediately hides it again, so no repaint.
+  // OverlayHost swaps the Svelte panels reactively from appState.overlay.
+  closeUserMenu();
   const prev = prevOverlay;
   prevOverlay = name;
   const closePrev = prev != null ? closeOverlayPanel(prev) : Promise.resolve();
@@ -368,93 +370,60 @@ export function isMobileViewport() {
   return window.matchMedia && window.matchMedia("(max-width: 900px)").matches;
 }
 
-function openSidebarDrawer() {
-  const side = $("#viewer-side");
+// Sidebar chrome (collapsed icon rail / mobile drawer) lives in the reactive
+// sidebarState and Shell.svelte renders the classes and scrim. The helpers keep
+// the root CSS variable used by positioning (e.g. the PTZ FAB) in sync.
+function syncSidebarWidthVar() {
+  const mobile = isMobileViewport();
+  const collapsed = mobile ? false : sidebarState.collapsed;
+  document.documentElement.style.setProperty(
+    "--sidebar-w",
+    mobile ? "0px" : (collapsed ? "52px" : "280px"),
+  );
+}
+
+export function openSidebarDrawer() {
   if (isMobileViewport()) {
     // "collapsed" is the desktop icon-rail layout; on mobile the drawer is
-    // the full list, so open with its own class instead.
-    side.classList.remove("collapsed");
-    side.classList.add("drawer-open");
+    // the full list, so open the drawer instead.
+    sidebarState.collapsed = false;
+    sidebarState.drawerOpen = true;
   } else {
-    side.classList.add("collapsed");
+    sidebarState.drawerOpen = false;
+    sidebarState.collapsed = true;
   }
-  const scrim = $("#sidebar-scrim");
-  if (scrim) scrim.classList.add("shown");
-  scrim?.removeAttribute("hidden");
+  syncSidebarWidthVar();
 }
 
 export function closeSidebarDrawer() {
-  const side = $("#viewer-side");
-  side.classList.remove("drawer-open");
-  side.classList.remove("collapsed");
-  const scrim = $("#sidebar-scrim");
-  if (scrim) scrim.classList.remove("shown");
-  scrim?.setAttribute("hidden", "");
+  sidebarState.drawerOpen = false;
+  sidebarState.collapsed = false;
+  syncSidebarWidthVar();
+}
+
+export function toggleSidebarCollapsed() {
+  const next = !getState().sidebarCollapsed;
+  setSidebarCollapsed(next); // persists to localStorage + emits state event
+  sidebarState.drawerOpen = false;
+  sidebarState.collapsed = next;
+  syncSidebarWidthVar();
 }
 
 export function toggleSidebarDrawer(force) {
   if (force === true) { openSidebarDrawer(); return; }
   if (force === false) { closeSidebarDrawer(); return; }
-  const open = isMobileViewport()
-    ? $("#viewer-side").classList.contains("drawer-open")
-    : $("#viewer-side").classList.contains("collapsed");
+  const open = isMobileViewport() ? sidebarState.drawerOpen : sidebarState.collapsed;
   if (open) closeSidebarDrawer();
   else openSidebarDrawer();
 }
 
-// moveGlobalControlsTo re-parents the global topbar controls (theme
-// toggle + signed-in user menu) into the active view's topbar. All
-// three topbars (main app, Users, Cameras) share a single instance of
-// these controls — the container is moved (not cloned) on view switch,
-// so there is no ID duplication and the dropdown positions naturally
-// under whichever trigger is clicked. The dropdown is closed first so a
-// stale open popup doesn't get carried across views.
-export function moveGlobalControlsTo(targetTopbar) {
-  if (!targetTopbar) return;
-  const controls = document.getElementById("global-topbar-controls");
-  if (!controls) return;
-  if (controls.parentElement === targetTopbar) return;
-  // Close any open user menu before moving so its open state and
-  // aria-expanded don't get carried to a topbar the user can't see.
-  closeUserMenu();
-  targetTopbar.appendChild(controls);
-}
-
-// closeOverlayViews hides every full-screen overlay (the Users, Cameras and
-// Status panels, plus the camera wizard). They all use `position: fixed;
-// inset: 0` with the same z-index, so when two are open at once the later one
-// in the DOM paints on top — and closing it reveals the other stacked
-// underneath instead of the live app. The user menu lives in each overlay's
-// topbar, so an admin can jump straight from one overlay to another without
-// the first ever closing. Calling this when entering an overlay keeps exactly
-// one open, so "Back to cameras" always lands on the live wall rather than the
-// previously-open panel.
+// closeOverlayViews closes the camera wizard / schedules manager so a
+// full-screen overlay never stacks a modal on top of another panel. The
+// overlays themselves are conditionally rendered by OverlayHost from the
+// reactive appState.overlay mirror, switched by onOverlayChange().
 export function closeOverlayViews() {
-  // The Users and camera-wizard modals are rendered conditionally by Svelte,
-  // so reset their state instead of hiding removed static elements.
   camerasState.wizard.open = false;
   schedulesState.open = false;
-  for (const id of ["status-view", "users-view", "cameras-view"]) {
-    const el = document.getElementById(id);
-    if (el) el.hidden = true;
-  }
-}
-
-function initTopbar() {
-  $("#viewer-toggle").addEventListener("click", () => {
-    const next = !getState().sidebarCollapsed;
-    setSidebarCollapsed(next);
-    $("#viewer-side").classList.toggle("collapsed", next);
-    $("#viewer-toggle").title = next ? t("sidebar.expand") : t("sidebar.collapse");
-    document.documentElement.style.setProperty(
-      "--sidebar-w",
-      next ? "52px" : "280px",
-    );
-  });
-  $("#sidebar-open")?.addEventListener("click", () => openSidebarDrawer());
-  $("#sidebar-close")?.addEventListener("click", () => closeSidebarDrawer());
-  $("#sidebar-scrim")?.addEventListener("click", () => closeSidebarDrawer());
-  $("#logout").addEventListener("click", () => { closeUserMenu(); logout(false); });
 }
 
 function initDeepLinks() {
@@ -469,7 +438,7 @@ function initDeepLinks() {
     // Skip on the login / forced-password screens — the URL is still theirs
     // to drive (usercode flow, etc.). On a successful popstate the user is in
     // the main app (logged in) and the URL state is the source of truth.
-    if (!$("#login").hidden || !$("#force-pw").hidden || !$("#device-auth-view").hidden) return;
+    if (!$("#login").hidden || !$("#force-pw").hidden || deviceAuthState.visible) return;
     // A bare "/" (no navigable params) means "all cameras, live".
     const state = parseUrlState() || { view: "live", filter: { type: "all" }, t: null };
     applyUrlState(state);
@@ -495,25 +464,20 @@ function initResizeObserver() {
 
 function applyViewportLayout() {
   const mobile = isMobileViewport();
+  sidebarState.drawerOpen = false;
   if (mobile) {
     // On mobile the sidebar is a drawer, not a column. Always start
     // closed regardless of the desktop's `sidebarCollapsed` preference
     // (the localStorage value is for the desktop collapse state and
     // is intentionally not consulted here). The hamburger (#sidebar-open)
     // in the topbar opens the drawer.
-    closeSidebarDrawer();
-    document.documentElement.style.setProperty("--sidebar-w", "0px");
+    sidebarState.collapsed = false;
   } else {
-    // Desktop: re-apply the persisted collapse state, both as a class
-    // (drives width) and as a CSS variable (drives the PTZ FAB offset).
-    const collapsed = getState().sidebarCollapsed;
-    $("#viewer-side").classList.toggle("collapsed", collapsed);
-    $("#viewer-toggle").title = collapsed ? t("sidebar.expand") : t("sidebar.collapse");
-    document.documentElement.style.setProperty(
-      "--sidebar-w",
-      collapsed ? "52px" : "280px",
-    );
+    // Desktop: re-apply the persisted collapse state; the reactive class
+    // drives the width and --sidebar-w drives positioned overlays.
+    sidebarState.collapsed = getState().sidebarCollapsed;
   }
+  syncSidebarWidthVar();
 }
 
 function initViewportListener() {
@@ -531,8 +495,16 @@ function initViewportListener() {
 export function initAppShell() {
   applyViewportLayout();
   setOnUnauthorized(() => logout(true));
-  initTopbar();
   initDeepLinks();
   initResizeObserver();
   initViewportListener();
+  // Escape closes the mobile camera-list drawer before the wall's own Escape
+  // handler walks the camera/location filter back out.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (sidebarState.drawerOpen) {
+      closeSidebarDrawer();
+      e.preventDefault();
+    }
+  });
 }

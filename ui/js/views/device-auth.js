@@ -1,6 +1,7 @@
 import { sessionGet, sessionRemove, VIEW_KEY } from "../util/storage.js";
 import { api } from "../api.js";
 import { t } from "../i18n.js";
+import { setOverlay } from "../state.js";
 import { deviceAuthState } from "./device-auth.svelte.js";
 
 const EXPIRY_MS = 5 * 60 * 1000;
@@ -22,19 +23,8 @@ async function setViewModeAfterDeviceAuth() {
 }
 
 export function showDeviceAuth(code, deviceName) {
-  const wall = document.getElementById("wall");
-  const sidebar = document.getElementById("viewer-side");
-  const pbBar = document.getElementById("playback-bar");
-  const topbar = document.querySelector(".topbar");
-  if (wall) wall.hidden = true;
-  if (sidebar) sidebar.hidden = true;
-  if (pbBar) pbBar.hidden = true;
-  if (topbar) topbar.hidden = true;
-  const ptz = document.getElementById("ptz-modal");
-  if (ptz) ptz.hidden = true;
-  const users = document.getElementById("users-view");
-  if (users) users.hidden = true;
-
+  setOverlay(null);
+  deviceAuthState.visible = true;
   deviceAuthState.code = code;
   deviceAuthState.name = deviceName || "";
   deviceAuthState.result = "";
@@ -42,8 +32,6 @@ export function showDeviceAuth(code, deviceName) {
   deviceAuthState.busy = false;
   deviceAuthState.done = false;
   deviceAuthState.remaining = EXPIRY_MS / 1000;
-  const view = document.getElementById("device-auth-view");
-  view.hidden = false;
 
   expiresAt = Date.now() + EXPIRY_MS;
   clearDeviceAuthTimer();
@@ -61,14 +49,7 @@ export function showDeviceAuth(code, deviceName) {
 
 export function hideDeviceAuth() {
   clearDeviceAuthTimer();
-  const view = document.getElementById("device-auth-view");
-  if (view) view.hidden = true;
-  const topbar = document.querySelector(".topbar");
-  if (topbar) topbar.hidden = false;
-  // showDeviceAuth hid the live chrome; setViewMode() below restores the wall
-  // and playback bar, but the sidebar is not touched by setViewMode.
-  const sidebar = document.getElementById("viewer-side");
-  if (sidebar) sidebar.hidden = false;
+  deviceAuthState.visible = false;
   sessionRemove("eneverre.pendingUsercode");
   sessionRemove("eneverre.pendingUsercodeName");
   const u = new URL(window.location.href);
