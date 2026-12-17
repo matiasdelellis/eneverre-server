@@ -14,9 +14,6 @@ All notable changes to Eneverre are documented here. Versions follow
   default or `local`); a static caption keeps the single cached frame, while
   dynamic captions cache one frame per gap under the existing resolution+hash
   cache.
-- **Gap-fill ffmpeg benchmark helper.** `scripts/bench-gapfill.sh` measures
-  wall time, sampled peak RSS and output size for the same one-frame gap-fill
-  command and optional 1 fps caption clips on the target device.
 - **Push-to-talk encodes G.722 and AAC-LC on the server.** A PCM client (the
   web UI, or Android without on-device AAC) no longer falls back to 8 kHz G.711
   whenever the camera advertises a wideband backchannel: `Dial` auto-selects

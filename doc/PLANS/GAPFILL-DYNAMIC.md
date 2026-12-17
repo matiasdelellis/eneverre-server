@@ -82,11 +82,6 @@ Placeholders:
   which is shown.
 - **ffmpeg unavailable**: fall back to the cached static frame, or to truncating
   at the gap (as today).
-- **Performance on small hardware**: `scripts/bench-gapfill.sh` runs the
-  gap-fill ffmpeg one-frame command and optional 1 fps clips on the target
-  device and reports wall time and sampled peak RSS. Start with small
-  resolutions/durations; libx264 can use over 100 MB RSS for a single frame and
-  a 60 s clip can exceed 400 MB on x86.
 - **Escaping**: the per-gap frame keeps using `drawtext textfile=` (any chars).
   The running clock uses the `%{pts:gmtime:...}` expression inline in the
   filtergraph → escape the date format (`:` → `\:`).
