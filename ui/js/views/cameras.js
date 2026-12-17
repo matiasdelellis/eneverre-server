@@ -5,7 +5,6 @@ import { getState } from "../state.js";
 import { confirmModal } from "../ui/dialog.js";
 import { closeOverlayViews } from "./app-shell.js";
 import { t } from "../i18n.js";
-import { registerModalEsc } from "../util/modal-esc.js";
 import { deleteCachedThumb } from "../util/thumb-cache.js";
 import { camerasState } from "./cameras.svelte.js";
 
@@ -113,8 +112,4 @@ async function refreshUnderlyingViews() {
   await loadSidebar();
   const mode = getState().viewMode;
   if (mode === "live" || mode === "playback") wall.loadWall(mode);
-}
-
-export function initCameras() {
-  registerModalEsc("#cam-wizard-modal", closeCameraWizard);
 }

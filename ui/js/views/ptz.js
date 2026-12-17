@@ -1,7 +1,6 @@
 import { getState, setLastPtzCam, on } from "../state.js";
 import { api, fetchCameras, invalidateCameras } from "../api.js";
 import { alertModal } from "../ui/dialog.js";
-import { registerModalEsc } from "../util/modal-esc.js";
 import { t } from "../i18n.js";
 import { can } from "../util/role.js";
 import { ptzState } from "./ptz.svelte.js";
@@ -243,7 +242,6 @@ function initPtzKeyboard() {
 }
 
 export function initPtz() {
-  registerModalEsc("#ptz-modal", hidePtzModal);
   initPtzKeyboard();
   // Re-render the PTZ panel when the wall filter changes (e.g. clicking
   // a different cam in the sidebar) or after the wall re-renders its tiles.

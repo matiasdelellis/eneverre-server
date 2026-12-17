@@ -59,6 +59,12 @@
   aria-labelledby="settings-modal-title"
   tabindex="-1"
   onclick={(e) => { if (e.target === e.currentTarget) closeSettings(); }}
+  onkeydown={(e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeSettings();
+  }}
 >
 <div class="user-edit-card settings-card" use:trap>
   <div class="settings-head">

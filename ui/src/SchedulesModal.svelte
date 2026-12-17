@@ -94,6 +94,12 @@
   aria-labelledby="schedules-title"
   tabindex="-1"
   onclick={(e) => { if (e.target === e.currentTarget) closeSchedules(); }}
+  onkeydown={(e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeSchedules();
+  }}
 >
 <div class="user-edit-card sched-card" use:trap>
   <h2 id="schedules-title">{t("schedules.title")}</h2>

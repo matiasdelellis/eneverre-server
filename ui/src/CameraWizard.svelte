@@ -366,6 +366,12 @@
   aria-labelledby="cam-wizard-title"
   tabindex="-1"
   onclick={(e) => { if (e.target === e.currentTarget) closeCameraWizard(); }}
+  onkeydown={(e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    closeCameraWizard();
+  }}
 >
 <div class="user-edit-card cam-wizard-card" use:trap>
   <h2 id="cam-wizard-title">{editingId ? t("cameras.edit_title") : t("cameras.add_title")}</h2>

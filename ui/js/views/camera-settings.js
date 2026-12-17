@@ -6,7 +6,6 @@
 import { getState, on } from "../state.js";
 import { fetchCameraSettings, setCameraSettings } from "../api.js";
 import { loadJson, USER_KEY } from "../util/storage.js";
-import { registerModalEsc } from "../util/modal-esc.js";
 import { t } from "../i18n.js";
 import { settingsState } from "./camera-settings.svelte.js";
 
@@ -85,7 +84,6 @@ export function closeSettings() {
 }
 
 export function initSettings() {
-  registerModalEsc("#settings-modal", closeSettings);
   on("wallFilter", syncSettingsButton);
   on("viewMode", syncSettingsButton);
   on("wallRendered", syncSettingsButton);

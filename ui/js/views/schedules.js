@@ -5,7 +5,6 @@
 import { fetchSchedules, createSchedule, updateSchedule, deleteSchedule } from "../api.js";
 import { confirmModal } from "../ui/dialog.js";
 import { t } from "../i18n.js";
-import { registerModalEsc } from "../util/modal-esc.js";
 import { schedulesState } from "./schedules.svelte.js";
 
 // Display order Monday-first; matches the weekday keys the API uses.
@@ -25,10 +24,6 @@ function setFormStatus(msg, kind) {
 }
 
 // --- public API -----------------------------------------------------------
-
-export function initSchedules() {
-  registerModalEsc("#schedules-modal", closeSchedules);
-}
 
 // openSchedules shows the manager modal. opts.onClosed runs after the modal
 // closes if any change was made (the wizard uses it to refresh its dropdown).

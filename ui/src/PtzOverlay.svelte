@@ -96,6 +96,12 @@
     else pos = clampPos(pos);
   }
 
+  function onKeydown(e) {
+    if (e.key !== "Escape" || !ptzState.open || e.defaultPrevented) return;
+    e.preventDefault();
+    hidePtzModal();
+  }
+
   onMount(() => {
     const mq = window.matchMedia ? window.matchMedia(MOBILE_QUERY) : null;
     const onChange = (e) => {
@@ -125,7 +131,7 @@
   });
 </script>
 
-<svelte:window onresize={onResize} />
+<svelte:window onresize={onResize} onkeydown={onKeydown} />
 
 <div
   id="ptz-modal"

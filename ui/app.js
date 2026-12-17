@@ -13,8 +13,6 @@ import { initSidebar } from "./js/views/sidebar.js";
 import { initPtz } from "./js/views/ptz.js";
 import { initTalk } from "./js/views/talk.js";
 import { initSettings } from "./js/views/camera-settings.js";
-import { initCameras } from "./js/views/cameras.js";
-import { initSchedules } from "./js/views/schedules.js";
 import { initWall } from "./js/views/wall.js";
 import { initHelp } from "./js/ui/help.js";
 import { initUpgradePrompt } from "./js/views/upgrade-prompt.js";
@@ -32,8 +30,6 @@ initSidebar();
 initPtz();
 initTalk();
 initSettings();
-initCameras();
-initSchedules();
 initWall();
 initHelp();
 // Non-blocking: shows a bottom banner on Android (TV or phone) when the
