@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"context"
 	"os"
 	"time"
 
@@ -52,7 +53,7 @@ type videoFill struct {
 // captioned with message, with the segment starting at output time start.
 // Returns nil when there is no H264 track or the frame cannot be generated:
 // the segment is then muxed as is.
-func newVideoFill(tracks []*fmp4.InitTrack, cacheDir, message string, start time.Duration) *videoFill {
+func newVideoFill(ctx context.Context, tracks []*fmp4.InitTrack, cacheDir, message string, start time.Duration) *videoFill {
 	for _, t := range tracks {
 		h264, ok := t.Codec.(*mcodecs.H264)
 		if !ok {
@@ -62,7 +63,7 @@ func newVideoFill(tracks []*fmp4.InitTrack, cacheDir, message string, start time
 		if !ok {
 			return nil
 		}
-		payload, err := blackFramePayload(cacheDir, message, w, h)
+		payload, err := blackFramePayload(ctx, cacheDir, message, w, h)
 		if err != nil {
 			return nil
 		}

@@ -2,7 +2,11 @@ package playback
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"fmt"
 	"os/exec"
+	"sync"
 	"testing"
 	"time"
 )
@@ -60,6 +64,62 @@ func TestExpandGapMessage(t *testing.T) {
 			t.Fatalf("local expand = %q, want %q", got, want)
 		}
 	})
+}
+
+func TestBlackFramePayloadSerializesFFmpegAndHonorsContext(t *testing.T) {
+	orig := ffmpegBlackFrameFunc
+	defer func() { ffmpegBlackFrameFunc = orig }()
+
+	var mu sync.Mutex
+	active, peak, calls := 0, 0, 0
+	ffmpegBlackFrameFunc = func(string, int, int) ([]byte, error) {
+		mu.Lock()
+		active++
+		calls++
+		if active > peak {
+			peak = active
+		}
+		mu.Unlock()
+		time.Sleep(25 * time.Millisecond)
+		mu.Lock()
+		active--
+		mu.Unlock()
+		return []byte{0, 0, 0, 1, 0x65}, nil
+	}
+
+	const n = 4
+	errCh := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func(i int) {
+			_, err := blackFramePayload(context.Background(), "",
+				fmt.Sprintf("concurrency-%d-%d", time.Now().UnixNano(), i), 320, 180)
+			errCh <- err
+		}(i)
+	}
+	for i := 0; i < n; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("blackFramePayload: %v", err)
+		}
+	}
+	if peak != 1 {
+		t.Fatalf("max concurrent generators = %d, want 1", peak)
+	}
+	if calls != n {
+		t.Fatalf("generator calls = %d, want %d", calls, n)
+	}
+
+	// A cancelled request must not start another generation.
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := blackFramePayload(canceled, "", "canceled-message", 320, 180); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled blackFramePayload error = %v, want context.Canceled", err)
+	}
+	mu.Lock()
+	after := calls
+	mu.Unlock()
+	if after != n {
+		t.Fatalf("cancelled call invoked generator (calls = %d, want %d)", after, n)
+	}
 }
 
 // Dynamic placeholders put newlines and UTF-8 into the drawtext textfile; make

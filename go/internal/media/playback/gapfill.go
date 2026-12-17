@@ -17,6 +17,12 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 )
 
+// maxBlackFrameCacheEntries bounds the in-memory payload map. Per-gap dynamic
+// captions can create one entry per gap, so evict an arbitrary live entry when
+// full rather than letting a long-running server grow without limit; the
+// on-disk cache still serves evicted entries on the next request.
+const maxBlackFrameCacheEntries = 128
+
 // gapFillCacheSubdir is the subfolder, under the configured cache dir, where the
 // generated black-frame assets are persisted (one Annex-B .h264 per resolution).
 const gapFillCacheSubdir = "gapfill"
@@ -77,6 +83,15 @@ var (
 	blackFrameMu       sync.Mutex
 	blackFrameCache    = map[string][]byte{}
 	blackFrameInflight = map[string]*blackFrameCall{}
+
+	// blackFrameSem serializes ffmpeg generation globally: one frame encoder at
+	// a time. libx264 can peak at tens to hundreds of MB RSS depending on
+	// resolution/clip length, so concurrent /get gap-fills on a small host could
+	// otherwise stack ffmpeg processes and exhaust RAM.
+	blackFrameSem = make(chan struct{}, 1)
+
+	// ffmpegBlackFrameFunc is a test seam; production uses ffmpegBlackFrame.
+	ffmpegBlackFrameFunc = ffmpegBlackFrame
 )
 
 // blackFrameCall is an in-progress generation others can wait on.
@@ -95,9 +110,12 @@ type blackFrameCall struct {
 // ffmpegTimeout bounds the one-off gap-fill frame generation.
 const ffmpegTimeout = 30 * time.Second
 
-func blackFramePayload(cacheDir, message string, width, height int) ([]byte, error) {
+func blackFramePayload(ctx context.Context, cacheDir, message string, width, height int) ([]byte, error) {
 	if width <= 0 || height <= 0 {
 		return nil, fmt.Errorf("invalid resolution %dx%d", width, height)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	key := fmt.Sprintf("%dx%d-%08x", width, height, crc32.ChecksumIEEE([]byte(message)))
 
@@ -110,18 +128,41 @@ func blackFramePayload(cacheDir, message string, width, height int) ([]byte, err
 		// Another request is already generating this key: wait for it (without
 		// holding the lock) instead of running ffmpeg a second time.
 		blackFrameMu.Unlock()
-		<-call.done
-		return call.payload, call.err
+		select {
+		case <-call.done:
+			return call.payload, call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	call := &blackFrameCall{done: make(chan struct{})}
 	blackFrameInflight[key] = call
 	blackFrameMu.Unlock()
 
-	// Generate outside the lock so concurrent /get for other keys aren't blocked.
+	select {
+	case blackFrameSem <- struct{}{}:
+	case <-ctx.Done():
+		blackFrameMu.Lock()
+		delete(blackFrameInflight, key)
+		blackFrameMu.Unlock()
+		call.err = ctx.Err()
+		close(call.done)
+		return nil, call.err
+	}
+
+	// Generate outside the cache lock and under the global ffmpeg slot so
+	// different gap requests cannot stack libx264 processes.
 	payload, err := buildBlackFrame(cacheDir, key, message, width, height)
+	<-blackFrameSem
 
 	blackFrameMu.Lock()
 	if err == nil {
+		if _, exists := blackFrameCache[key]; !exists && len(blackFrameCache) >= maxBlackFrameCacheEntries {
+			for oldKey := range blackFrameCache {
+				delete(blackFrameCache, oldKey)
+				break
+			}
+		}
 		blackFrameCache[key] = payload
 	}
 	delete(blackFrameInflight, key) // on error, drop it so a later request retries
@@ -148,7 +189,7 @@ func buildBlackFrame(cacheDir, key, message string, width, height int) ([]byte, 
 		}
 	}
 	if annexb == nil {
-		b, err := ffmpegBlackFrame(message, width, height)
+		b, err := ffmpegBlackFrameFunc(message, width, height)
 		if err != nil {
 			return nil, err
 		}

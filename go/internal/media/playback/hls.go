@@ -266,7 +266,7 @@ func (h *Handler) HandleHLSSegment(w http.ResponseWriter, r *http.Request) {
 
 	var fill *videoFill
 	if r.URL.Query().Get("fill") == "1" {
-		fill = newVideoFill(init.Tracks, h.CacheDir, h.NoVideoMessage, baseDur)
+		fill = newVideoFill(r.Context(), init.Tracks, h.CacheDir, h.NoVideoMessage, baseDur)
 	}
 
 	// duration generous enough to never cut the segment short

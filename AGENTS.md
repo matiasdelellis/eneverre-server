@@ -393,7 +393,8 @@ All code lives under `go/` (module `eneverre`).
     `gap_message` (`{start}`/`{end}`/`{date}` expand per gap using
     `gap_time_format`/`gap_timezone`), caches each distinct resolution+message
     to `<cache_dir>/gapfill/<WxH>-<msghash>.h264` and reuses it across
-    restarts. The re-muxing is codec-agnostic, but the black frame is
+    restarts (in-memory cache bounded; ffmpeg generation serialized globally to
+    cap peak RAM on small hosts). The re-muxing is codec-agnostic, but the black frame is
     H264-only: H265 clips are truncated at gaps instead. Spans of a segment
     with audio but no video get a "NO VIDEO" frame the same way (`videoFill`,
     also H264-only) so players keep playing the audio; in HLS those segments

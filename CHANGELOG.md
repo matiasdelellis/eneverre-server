@@ -78,6 +78,12 @@ All notable changes to Eneverre are documented here. Versions follow
 
 ### Fixed
 
+- **Gap-fill ffmpeg generation is serialized and its memory cache is bounded.**
+  Concurrent downloads for different gaps/resolutions now wait for one global
+  ffmpeg slot instead of stacking libx264 processes (each can use tens to
+  hundreds of MB RSS on a small host), and the in-memory frame cache evicts
+  when full while the disk cache remains. Cancelled requests stop waiting and
+  never start a new encode.
 - **Recordings, the segment index and the gap-fill cache are owner-only.**
   New directories are created 0700 and new segment/cache files 0600 instead
   of inheriting a permissive umask; the index DB is chmodded 0600 on open.

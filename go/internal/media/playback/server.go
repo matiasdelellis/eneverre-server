@@ -3,6 +3,7 @@
 package playback
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -38,7 +39,7 @@ func (ww *writerWrapper) Write(p []byte) (int, error) {
 // and the stream is emitted as avc3 (see muxerFMP4.useAVC3). Spans inside a
 // segment where the camera sent audio but no video get a "no video" frame the
 // same way (see videoFill).
-func seekAndMux(segments []index.Segment, start time.Time, duration time.Duration, m muxer, fillGaps bool, cacheDir, gapMessage, noVideoMessage, gapTimeFormat, gapTimeZone string) error {
+func seekAndMux(ctx context.Context, segments []index.Segment, start time.Time, duration time.Duration, m muxer, fillGaps bool, cacheDir, gapMessage, noVideoMessage, gapTimeFormat, gapTimeZone string) error {
 	f, err := os.Open(segments[0].Fpath)
 	if err != nil {
 		return err
@@ -74,7 +75,7 @@ func seekAndMux(segments []index.Segment, start time.Time, duration time.Duratio
 			return false
 		}
 		message := expandGapMessage(gapMessage, wallStart, wallEnd, gapTimeFormat, gapTimeZone)
-		payload, err := blackFramePayload(cacheDir, message, videoW, videoH)
+		payload, err := blackFramePayload(ctx, cacheDir, message, videoW, videoH)
 		if err != nil {
 			return false
 		}
@@ -85,7 +86,7 @@ func seekAndMux(segments []index.Segment, start time.Time, duration time.Duratio
 	// Placeholder for the spans inside a segment that have audio but no video.
 	var noVideo *videoFill
 	if fillGaps {
-		noVideo = newVideoFill(firstInit.Tracks, cacheDir, noVideoMessage, 0)
+		noVideo = newVideoFill(ctx, firstInit.Tracks, cacheDir, noVideoMessage, 0)
 	}
 
 	firstMtxi := mtxi.Find(firstInit.UserData)
@@ -272,7 +273,7 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	ww := &writerWrapper{w: w}
 	m := &muxerFMP4{w: ww, useAVC3: fillGaps}
 
-	if err := seekAndMux(segments, start, duration, m, fillGaps, h.CacheDir, h.GapMessage, h.NoVideoMessage, h.GapTimeFormat, h.GapTimeZone); err != nil {
+	if err := seekAndMux(r.Context(), segments, start, duration, m, fillGaps, h.CacheDir, h.GapMessage, h.NoVideoMessage, h.GapTimeFormat, h.GapTimeZone); err != nil {
 		if !ww.written {
 			if errors.Is(err, errNoSamples) {
 				http.Error(w, err.Error(), http.StatusNotFound)

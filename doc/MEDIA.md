@@ -486,9 +486,12 @@ message hash.
   ffmpeg) and **persisted** to `<cache_dir>/gapfill/<WxH>-<msghash>.h264` (a few
   KB each), so it is reused across restarts instead of regenerating; changing
   `gap_message` or the gap's times produces a new hash/key. `cache_dir` is
-  configurable (default `<record_dir>/../cache`). If ffmpeg is unavailable and
-  nothing is cached, the engine falls back to the legacy behavior (truncate at
-  the gap).
+  configurable (default `<record_dir>/../cache`). FFmpeg generation is
+  **serialized globally** (one encoder at a time) so concurrent downloads on a
+  low-RAM host cannot stack libx264 processes; the in-memory payload cache is
+  bounded (the disk cache still serves evicted entries). If ffmpeg is
+  unavailable and nothing is cached, the engine falls back to the legacy
+  behavior (truncate at the gap).
 - `fill_gaps=false` forces the legacy gapless output (avc1, truncated at the
   first gap).
 - **H265 recordings are always truncated at gaps** (the black filler is H264-only,
