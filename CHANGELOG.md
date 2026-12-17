@@ -19,6 +19,12 @@ All notable changes to Eneverre are documented here. Versions follow
   warm. Explicit `codec: "aac"`/`"opus"` handshakes remain passthrough; the
   `g722` and `g711` handshake codec values pin the corresponding server-encoded
   path. `capabilities.talk_codecs` now also reports `"g722"` when advertised.
+- **G.711 and G.722 camera audio is audible in the browser.** The recorder now
+  decodes G.711/G.722 RTP and transcodes it to native AAC-LC (8 kHz / 16 kHz
+  mono) for fMP4 recordings and the live MSE broadcast, instead of storing G.711
+  as LPCM (which browsers cannot decode) and dropping audio from live. New
+  recordings and live tiles now carry sound for G.711/G.722 cameras; unusual
+  stereo/unsupported-rate G.711 still records as legacy LPCM.
 
 ### Security
 

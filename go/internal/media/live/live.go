@@ -3,9 +3,10 @@
 // fed into a MediaSource SourceBuffer. Latency is ~1-2s.
 //
 // It muxes in memory from the recorder's samples (no disk, no re-encode). The
-// video track (H264 or H265/HEVC) is included with its codec string; LPCM/G711
-// audio is dropped from the live stream (browsers can't decode it) — recording
-// and the RTSP relay still carry it.
+// video track (H264 or H265/HEVC) is included with its codec string; AAC audio
+// (native or transcoded by the recorder from G.711/G.722) is included too.
+// Legacy LPCM recordings/tracks are dropped from the live stream (browsers
+// can't decode them) — recording and the RTSP relay still carry them.
 //
 // H265 is advertised with its hvc1 codec string and the client decides
 // playability via MediaSource.isTypeSupported (Safari yes; Firefox/Chrome only
@@ -203,7 +204,7 @@ func (b *Broadcaster) SetTracks(all []*fmp4.InitTrack) error {
 			}
 			codecs = appendCodec(codecs, cs)
 		default:
-			// LPCM / G711 / others: not MSE-decodable, skip for live.
+			// Legacy LPCM / other non-MSE codecs: skip for live.
 			dropped = append(dropped, fmt.Sprintf("%T", t.Codec))
 		}
 	}
@@ -217,8 +218,9 @@ func (b *Broadcaster) SetTracks(all []*fmp4.InitTrack) error {
 		return fmt.Errorf("no MSE-compatible video track")
 	}
 
-	// Cameras without AAC (e.g. G711/LPCM-only ONVIF) play silent in the browser.
-	// Warn once so the operator knows the wall has no sound by design, not a bug.
+	// Normally G.711/G.722 cameras are transcoded to AAC by the recorder; this
+	// only fires for legacy LPCM recordings/tracks or unsupported audio codecs.
+	// Warn once so the operator knows the wall has no sound, not a bug.
 	if len(dropped) > 0 && !b.warnedDrop {
 		b.warnedDrop = true
 		b.Logf("live: browser stream is video-only; audio track(s) not MSE-decodable, dropped: %v (recording and RTSP relay keep audio)", dropped)

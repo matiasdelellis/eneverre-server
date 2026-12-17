@@ -4,8 +4,8 @@
 // (including the "mtxi" box for gapless concatenation on playback).
 //
 // It is a focused, multi-track port of MediaMTX's fMP4 recorder: video (H264 or
-// H265/HEVC) + optional audio (MPEG-4 Audio / AAC, or G711 converted to LPCM).
-// Segments always start on a video keyframe.
+// H265/HEVC) + optional audio (MPEG-4 Audio / AAC passed through, or G711/G722
+// transcoded to AAC-LC). Segments always start on a video keyframe.
 //
 // The implementation is split across recorder.go (orchestration), track.go
 // (per-track state), segment.go (on-disk segment + part writing), init.go
@@ -38,6 +38,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/pion/rtp"
 
+	nativeaac "eneverre/internal/aac"
 	"eneverre/internal/media/recstore"
 	"eneverre/internal/rtspfmt"
 )
@@ -102,7 +103,7 @@ type SegmentInfo struct {
 	VideoDuration time.Duration
 }
 
-// Recorder records a single RTSP stream (H264 video + optional AAC/G711 audio).
+// Recorder records a single RTSP stream (H264/H265 video + optional AAC/G711/G722 audio).
 type Recorder struct {
 	URL             string
 	PathName        string
@@ -359,7 +360,7 @@ func (r *Recorder) Start() error {
 	r.Logf("stream codecs: %s", strings.Join(offered, ", "))
 
 	// Relay-only cameras (no live web broadcaster wired, recording off) don't
-	// need the H264/AAC/G711 -> fMP4 sample pipeline: the RTSP relay is fed by
+	// need the H264/AAC/G711/G722 -> fMP4 sample pipeline: the RTSP relay is fed by
 	// the raw-RTP OnRTP path. When neither sink is active we still connect,
 	// Setup every media (so OnRTP forwards them) and run the watchdog, but skip
 	// the per-packet decode + sample assembly.
@@ -477,7 +478,7 @@ func (r *Recorder) Start() error {
 		return err
 	}
 
-	// --- audio (optional: AAC, or G711 converted to LPCM) ---
+	// --- audio (optional: AAC passthrough, G722/G711 transcoded to AAC-LC) ---
 	if err := r.setupAudio(desc, demux); err != nil {
 		return err
 	}
@@ -671,14 +672,15 @@ func (r *Recorder) addTrack(clockRate uint32, codec mcodecs.Codec) *recTrack {
 	return t
 }
 
-// setupAudio discovers the audio track (AAC or G711), wires its RTP callback,
-// and returns an error when the decoder or RTSP SETUP fails. A missing audio
-// track (neither AAC nor G711 in the SDP) is not an error — the recorder
-// continues video-only.
+// setupAudio discovers the audio track (AAC, G722 or G711), wires its RTP
+// callback, and returns an error when the decoder or RTSP SETUP fails. G711
+// and G722 are transcoded to AAC-LC so fMP4 recordings and the browser live
+// stream carry audio every MSE client can decode. A missing audio track is not
+// an error — the recorder continues video-only.
 func (r *Recorder) setupAudio(desc *description.Session, demux bool) error {
 	audioOK := false
 
-	// AAC (MPEG-4 Audio)
+	// AAC (MPEG-4 Audio) — passthrough.
 	var aacForma *format.MPEG4Audio
 	if aacMedia := desc.FindFormat(&aacForma); aacMedia != nil && aacForma.Config != nil {
 		if err := r.setupAAC(desc, aacMedia, aacForma, demux); err != nil {
@@ -687,7 +689,19 @@ func (r *Recorder) setupAudio(desc *description.Session, demux bool) error {
 		audioOK = true
 	}
 
-	// G711 (A-law / mu-law) -> LPCM 16-bit big-endian (fMP4 can't carry G711)
+	// G722 (16 kHz wideband) -> AAC-LC.
+	if !audioOK {
+		var g722Forma *format.G722
+		if g722Media := desc.FindFormat(&g722Forma); g722Media != nil {
+			if err := r.setupG722(desc, g722Media, g722Forma, demux); err != nil {
+				return err
+			}
+			audioOK = true
+		}
+	}
+
+	// G711 (A-law / mu-law, 8 kHz) -> AAC-LC. Unusual stereo/unsupported-rate
+	// G711 falls back to the legacy LPCM representation.
 	if !audioOK {
 		var g711Forma *format.G711
 		if g711Media := desc.FindFormat(&g711Forma); g711Media != nil {
@@ -742,6 +756,49 @@ func (r *Recorder) setupAAC(desc *description.Session, aacMedia *description.Med
 }
 
 func (r *Recorder) setupG711(desc *description.Session, g711Media *description.Media, g711Forma *format.G711, demux bool) error {
+	if g711Forma.ChannelCount != 1 || !nativeaac.SupportsRate(uint32(g711Forma.SampleRate)) {
+		return r.setupG711LPCM(desc, g711Media, g711Forma, demux)
+	}
+
+	enc, err := newPCMAACEncoder(g711Forma.SampleRate)
+	if err != nil {
+		return fmt.Errorf("aac encoder for g711: %w", err)
+	}
+	audioTrack := r.addTrack(uint32(g711Forma.SampleRate), mpeg4AudioTrackCodec(g711Forma.SampleRate))
+	g711Dec, err := g711Forma.CreateDecoder()
+	if err != nil {
+		return fmt.Errorf("g711 decoder: %w", err)
+	}
+	if _, err = r.client.Setup(desc.BaseURL, g711Media, 0, 0); err != nil {
+		return fmt.Errorf("g711 setup: %w", err)
+	}
+	law := "A-law"
+	if g711Forma.MULaw {
+		law = "mu-law"
+	}
+	r.Logf("audio track: G711 %s %d Hz -> AAC-LC", law, g711Forma.ClockRate())
+
+	mulaw := g711Forma.MULaw
+	r.wireAudio(audioTrack, g711Media, g711Forma, demux, func(pkt *rtp.Packet, pts int64) []*sample {
+		payload, err := g711Dec.Decode(pkt)
+		if err != nil {
+			r.Logf("g711 rtp decode: %v", err)
+			return nil
+		}
+		samples, err := enc.feed(decodeG711Samples(payload, mulaw), pts, time.Now())
+		if err != nil {
+			r.Logf("g711->aac encode: %v", err)
+			return nil
+		}
+		return samples
+	})
+	return nil
+}
+
+// setupG711LPCM is the legacy representation for unusual G711 tracks (stereo
+// or a sample rate the native AAC-LC encoder does not support). Such audio is
+// still recorded, but not MSE-playable.
+func (r *Recorder) setupG711LPCM(desc *description.Session, g711Media *description.Media, g711Forma *format.G711, demux bool) error {
 	audioTrack := r.addTrack(uint32(g711Forma.ClockRate()), &mcodecs.LPCM{
 		LittleEndian: false,
 		BitDepth:     16,

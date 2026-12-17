@@ -329,14 +329,17 @@ All code lives under `go/` (module `eneverre`).
     `<data_dir>/recordings` (`config.Config.DataDir`, i.e. the `--data-dir`
     bundle or `./data`).
   - `recorder` — per-camera RTSP client (`gortsplib`) that demuxes video
-    (H264 or H265) + AAC/G711, writes fragmented-MP4 segments on disk and
-    indexes them in SQLite (with the `mtxi` box for gapless concatenation on
-    playback). Includes a media watchdog (silent-but-alive detection +
-    reconnect) and a graceful-segment-finalize on source loss / shutdown.
+    (H264 or H265) + audio (AAC passthrough, G711/G722 transcoded to native
+    AAC-LC via `internal/aac`/`internal/g722`; unusual G711 falls back to
+    LPCM), writes fragmented-MP4 segments on disk and indexes them in SQLite
+    (with the `mtxi` box for gapless concatenation on playback). Includes a
+    media watchdog (silent-but-alive detection + reconnect) and a
+    graceful-segment-finalize on source loss / shutdown.
     Video DTS = PTS until the stream shows B-frames (`[media] dts_from_pts`,
     default on): mediacommon's DTS extractor mistakes lost frames for
     reordering. See `doc/MEDIA.md` → Camera stalls.
-    Codecs: H264/H265 video + AAC/G711 audio. H265 live/playback is advertised
+    Codecs: H264/H265 video + AAC/G711/G722 input audio (G711/G722 stored and
+    broadcast as AAC-LC). H265 live/playback is advertised
     with its `hvc1` codec string and gated client-side by browser HEVC support
     (see `doc/MEDIA.md` → Codec support).
   - `recstore` — turns a `record_path` template (`%path`, strftime

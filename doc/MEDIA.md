@@ -237,9 +237,13 @@ startup uses only the cheap forward crash scan.
 
 ## Codec support
 
-**Video: H264 or H265/HEVC. Audio: AAC or G711** (G711 is transcoded to LPCM for
-fMP4). The RTSP relay is a raw passthrough and carries whatever the camera sends;
-recording and playback handle both H264 and H265.
+**Video: H264 or H265/HEVC. Audio: AAC, G722 or G711.** AAC is passed through;
+G.711 (A-law/µ-law) and G.722 are transcoded to AAC-LC (8 kHz / 16 kHz mono) by
+the recorder so fMP4 recordings, HLS playback, the live MSE feed and browser
+audio work for those cameras too. (Unusual stereo/unsupported-rate G.711 still
+falls back to LPCM; legacy LPCM recordings remain non-MSE-playable.) The RTSP
+relay is a raw passthrough and carries whatever the camera sends; recording and
+playback handle both H264 and H265.
 
 A camera that offers some *other* video codec (AV1, MJPEG, …) is detected and
 logged once (`no supported video codec … stream offers: …`), then retried
