@@ -47,6 +47,10 @@ type liveSample struct {
 // Broadcaster muxes live parts and fans them out to HTTP subscribers.
 type Broadcaster struct {
 	Logf func(string, ...any)
+	// OnNeedKeyframe, when set, asks the source camera for a fresh IDR. Called
+	// when a new viewer joins without a usable buffered GOP and when the GOP
+	// buffer overflows waiting for a keyframe. Must be safe for concurrent use.
+	OnNeedKeyframe func()
 
 	// Async marshal path. The recorder hands finalized samples to submitCh (a
 	// non-blocking send from under its RTP mutex); a single run() goroutine drains
@@ -381,6 +385,9 @@ func (b *Broadcaster) flushPartLocked() {
 		b.gop = nil
 		b.gopBytes = 0
 		b.gopDropped = true
+		if b.OnNeedKeyframe != nil {
+			go b.OnNeedKeyframe()
+		}
 	default:
 		b.gop = append(b.gop, data)
 		b.gopBytes += len(data)
@@ -449,7 +456,12 @@ func (b *Broadcaster) HandleStream(w http.ResponseWriter, r *http.Request) {
 	b.subs[sub] = struct{}{}
 	init := b.initBytes
 	gop := append([][]byte(nil), b.gop...) // start at the last keyframe
+	needKeyframe := len(gop) == 0 || b.gopDropped
+	onNeedKeyframe := b.OnNeedKeyframe
 	b.mu.Unlock()
+	if needKeyframe && onNeedKeyframe != nil {
+		go onNeedKeyframe()
+	}
 
 	defer func() {
 		b.mu.Lock()

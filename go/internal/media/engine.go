@@ -961,6 +961,7 @@ func (e *Engine) startCamera(cam camera.Camera, mseOn, relayOn, record bool) {
 	}
 
 	if mseOn && lb != nil {
+		lb.OnNeedKeyframe = rec.RequestKeyframe
 		rec.OnLiveTracks = func(its []*fmp4.InitTrack) error {
 			if err := lb.SetTracks(its); err != nil {
 				slog.Warn("media/live web disabled", "camera", id, "err", err)

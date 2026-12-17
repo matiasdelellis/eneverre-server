@@ -36,6 +36,7 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
 	mcodecs "github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
 	"github.com/google/uuid"
+	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
 
 	nativeaac "eneverre/internal/aac"
@@ -67,6 +68,11 @@ const (
 	audioOnlyTimeout    = time.Minute
 	audioOnlyMaxTimeout = 16 * time.Minute
 )
+
+// keyframeRequestInterval bounds RTCP PLI/FIR requests sent to the camera.
+// A new live viewer or packet loss can request an IDR, but a camera must not be
+// flooded with keyframe requests (each IDR is expensive to encode).
+const keyframeRequestInterval = time.Second
 
 // ErrNoSupportedVideo is returned by Start when the RTSP stream carries no video
 // codec the recorder can handle (H264 or H265; AV1/etc. are not). Callers can
@@ -162,6 +168,16 @@ type Recorder struct {
 	// Start() replaces it on every (re)connect.
 	clientMu sync.Mutex
 	client   *gortsplib.Client
+
+	// Keyframe requests (RTCP PLI/FIR) over the active video session. kfMu
+	// guards the client/media snapshot, debounce timestamp and FIR sequence;
+	// videoSSRC is updated lock-free from the video RTP callback.
+	kfMu      sync.Mutex
+	kfClient  *gortsplib.Client
+	kfMedia   *description.Media
+	kfLast    time.Time
+	kfFIRSeq  uint8
+	videoSSRC atomic.Uint32
 
 	pathFmt  string
 	streamID uuid.UUID
@@ -285,6 +301,13 @@ func (r *Recorder) Start() error {
 	r.resyncKeyframe = false
 	r.connStart = time.Time{} // set once PLAY succeeds
 	r.mu.Unlock()
+	r.kfMu.Lock()
+	r.kfClient = nil
+	r.kfMedia = nil
+	r.kfLast = time.Time{}
+	r.kfFIRSeq = 0
+	r.kfMu.Unlock()
+	r.videoSSRC.Store(0)
 
 	u, err := base.ParseURL(r.URL)
 	if err != nil {
@@ -309,6 +332,10 @@ func (r *Recorder) Start() error {
 			word = "packet"
 		}
 		r.Logf("%d RTP %s lost", lost, word)
+		// Loss can include a keyframe: ask the camera for a fresh IDR
+		// (debounced in RequestKeyframe). No-op until the video SSRC is known
+		// and PLAY has completed.
+		r.RequestKeyframe()
 	}
 	c.OnDecodeError = func(err error) {
 		r.Logf("decode error: %v", err)
@@ -485,6 +512,9 @@ func (r *Recorder) Start() error {
 
 	// --- video callback ---
 	c.OnPacketRTP(videoMedia, videoForma, func(pkt *rtp.Packet) {
+		if pkt.SSRC != 0 {
+			r.videoSSRC.Store(pkt.SSRC)
+		}
 		if r.OnRTP != nil { // forward raw to live relay (lowest latency)
 			r.OnRTP(videoMedia, pkt)
 		}
@@ -525,6 +555,18 @@ func (r *Recorder) Start() error {
 	if _, err = c.Play(nil); err != nil {
 		return err
 	}
+	r.kfMu.Lock()
+	r.kfClient = c
+	r.kfMedia = videoMedia
+	r.kfMu.Unlock()
+	defer func() {
+		r.kfMu.Lock()
+		if r.kfClient == c {
+			r.kfClient = nil
+			r.kfMedia = nil
+		}
+		r.kfMu.Unlock()
+	}()
 	r.mu.Lock()
 	r.connStart = time.Now()
 	r.mu.Unlock()
@@ -540,9 +582,26 @@ func (r *Recorder) Start() error {
 	// audioOnlyTimeout (doubling on each reconnect that brings no video) before
 	// retrying the video with a fresh session.
 	connStart := time.Now()
-	r.lastVideoNano.Store(connStart.UnixNano())
-	r.lastKeyframeNano.Store(connStart.UnixNano())
+	connStartUnix := connStart.UnixNano()
+	r.lastVideoNano.Store(connStartUnix)
+	r.lastKeyframeNano.Store(connStartUnix)
 	r.lastAudioNano.Store(0)
+	// If no keyframe has arrived shortly after PLAY (cameras that do not send
+	// one automatically on PLAY), ask with RTCP once the video SSRC is known.
+	keyframeWaitDone := make(chan struct{})
+	defer close(keyframeWaitDone)
+	go func() {
+		timer := time.NewTimer(time.Second)
+		defer timer.Stop()
+		select {
+		case <-keyframeWaitDone:
+			return
+		case <-timer.C:
+			if r.videoSSRC.Load() != 0 && r.lastKeyframeNano.Load() <= connStartUnix {
+				r.RequestKeyframe()
+			}
+		}
+	}()
 	watchdogDone := make(chan struct{})
 	go func() {
 		t := time.NewTicker(2 * time.Second)
@@ -643,6 +702,46 @@ func (r *Recorder) IsAudioOnly() bool {
 	last := r.lastAudioNano.Load()
 	return !r.IsConnected() && last != 0 &&
 		time.Since(time.Unix(0, last)) <= noVideoTimeout+2*time.Second
+}
+
+// RequestKeyframe asks the camera for a fresh IDR over the active video
+// session by sending RTCP Picture Loss Indication and Full Intra Request
+// (RFC 4585 / RFC 5104). Both are sent because cameras differ in which one they
+// honor. Requests are rate-limited to one per keyframeRequestInterval and are
+// a no-op until the video SSRC is known and the session is playing.
+func (r *Recorder) RequestKeyframe() {
+	ssrc := r.videoSSRC.Load()
+	if ssrc == 0 {
+		return
+	}
+	r.kfMu.Lock()
+	now := time.Now()
+	if !r.kfLast.IsZero() && now.Sub(r.kfLast) < keyframeRequestInterval {
+		r.kfMu.Unlock()
+		return
+	}
+	c, media := r.kfClient, r.kfMedia
+	if c == nil || media == nil {
+		r.kfMu.Unlock()
+		return
+	}
+	r.kfLast = now
+	r.kfFIRSeq++
+	seq := r.kfFIRSeq
+	r.kfMu.Unlock()
+
+	if err := c.WritePacketRTCP(media, &rtcp.PictureLossIndication{MediaSSRC: ssrc}); err != nil {
+		if r.Logf != nil {
+			r.Logf("keyframe request PLI failed: %v", err)
+		}
+	}
+	if err := c.WritePacketRTCP(media, &rtcp.FullIntraRequest{
+		FIR: []rtcp.FIREntry{{SSRC: ssrc, SequenceNumber: seq}},
+	}); err != nil {
+		if r.Logf != nil {
+			r.Logf("keyframe request FIR failed: %v", err)
+		}
+	}
 }
 
 // Close stops recording and flushes the current segment. Safe to call from
