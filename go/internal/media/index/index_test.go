@@ -1,10 +1,28 @@
 package index
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestIndexDatabaseIsOwnerOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.db")
+	idx, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer idx.Close()
+
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+		t.Errorf("index mode = %o, want owner-only (0600)", perm)
+	}
+}
 
 // TestOldestReturnsByStartTime covers the ordering and limit semantics of
 // Oldest, the index helper the engine's emergency-purge goroutine uses to

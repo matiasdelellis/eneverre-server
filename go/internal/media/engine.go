@@ -261,7 +261,7 @@ type Engine struct {
 	recorders    []*recorder.Recorder
 	ctrls        map[string]*camCtrl // camera id -> retry-loop pause control
 	// initialPaused marks cameras that Start must create already paused. It
-	// carries the persisted privacy state across the startup heartbeat window
+	// carries the persisted manual privacy state across the startup window
 	// and is cleared once Start has wired every camera, so a later AddCamera
 	// starts normally. Guarded by mu.
 	initialPaused map[string]bool
@@ -356,8 +356,18 @@ func New(opts Options) (*Engine, error) {
 			if dir == "" {
 				continue
 			}
-			if err := os.MkdirAll(dir, 0o755); err != nil {
+			// Recordings are private: create the roots owner-only. Existing
+			// directories keep their mode (we don't silently chmod a path an
+			// operator may share), so warn when they are group/world-readable;
+			// the systemd unit also sets UMask=0077.
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return nil, fmt.Errorf("create media dir %s: %w", dir, err)
+			}
+			if fi, err := os.Stat(dir); err == nil {
+				if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+					slog.Warn("media: directory is readable by other local users",
+						"path", dir, "mode", fmt.Sprintf("%04o", perm))
+				}
 			}
 		}
 		var err error

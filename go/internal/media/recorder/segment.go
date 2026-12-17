@@ -85,10 +85,12 @@ func (s *segment) videoStalled(dts time.Duration) bool {
 func (s *segment) closeCurPart() error {
 	if s.fi == nil {
 		s.path = recstore.Path{Start: s.startNTP}.Encode(s.r.pathFmt)
-		if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 			return err
 		}
-		fi, err := os.Create(s.path)
+		// Recordings may contain sensitive footage: owner-only, not the
+		// process umask's 0644 default.
+		fi, err := os.OpenFile(s.path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 		if err != nil {
 			return err
 		}

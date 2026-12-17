@@ -73,7 +73,7 @@ type Index struct {
 // the record dir does not exist yet (fresh install / first recording).
 func Open(dbPath string) (*Index, error) {
 	if dir := filepath.Dir(dbPath); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
 		}
 	}
@@ -93,6 +93,12 @@ func Open(dbPath string) (*Index, error) {
 		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(NORMAL)"},
 	}.Encode()
 
+	// Create the DB with owner-only permissions before SQLite opens it, so
+	// even the schema-creation window doesn't expose the file to other local
+	// users. The chmod below also repairs an existing loose mode.
+	if f, ferr := os.OpenFile(dbPath, os.O_RDWR|os.O_CREATE, 0o600); ferr == nil {
+		_ = f.Close()
+	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -112,6 +118,13 @@ func Open(dbPath string) (*Index, error) {
 	if err != nil {
 		db.Close()
 		return nil, err
+	}
+	// The index reveals camera ids and recording times; match the main DB's
+	// owner-only mode. The file exists now (the schema statement created it);
+	// chmod after that, not after sql.Open, which does not create it yet.
+	_ = os.Chmod(dbPath, 0o600)
+	for _, sidecar := range []string{dbPath + "-wal", dbPath + "-shm"} {
+		_ = os.Chmod(sidecar, 0o600)
 	}
 	// Columns added after the first release. -1 marks a row indexed before
 	// the video extent was recorded; the engine backfills it from the file.

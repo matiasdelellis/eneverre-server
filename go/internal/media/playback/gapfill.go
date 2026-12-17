@@ -113,8 +113,8 @@ func buildBlackFrame(cacheDir, key, message string, width, height int) ([]byte, 
 		}
 		annexb = b
 		if diskPath != "" {
-			if err := os.MkdirAll(filepath.Dir(diskPath), 0o755); err == nil {
-				if err := os.WriteFile(diskPath, annexb, 0o644); err != nil {
+			if err := os.MkdirAll(filepath.Dir(diskPath), 0o700); err == nil {
+				if err := os.WriteFile(diskPath, annexb, 0o600); err != nil {
 					slog.Warn("gapfill: could not cache black frame", "path", diskPath, "err", err)
 				}
 			}

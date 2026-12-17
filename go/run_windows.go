@@ -82,16 +82,17 @@ func runServer(srv *http.Server, cleanup func()) error {
 type windowsService struct {
 	srv     *http.Server
 	cleanup func()
-	// result is unbuffered: svc.Run blocks until Execute returns, so the
-	// read in runService happens-after the write inside Execute and a
-	// rendezvous is sufficient.
+	// result must be buffered: Execute publishes its result *before* returning,
+	// but svc.Run does not return until Execute returns (serviceMain waits for
+	// it). An unbuffered send would therefore block forever with no receiver,
+	// deadlocking every service stop.
 	result chan error
 }
 
 // runService hands control to the SCM. svc.Run blocks until Execute returns;
 // the serve error (if any) is surfaced afterwards so main can exit non-zero.
 func runService(srv *http.Server, cleanup func()) error {
-	h := &windowsService{srv: srv, cleanup: cleanup, result: make(chan error)}
+	h := &windowsService{srv: srv, cleanup: cleanup, result: make(chan error, 1)}
 	if err := svc.Run("eneverre", h); err != nil {
 		return err
 	}
