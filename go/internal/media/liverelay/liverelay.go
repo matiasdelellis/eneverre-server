@@ -34,6 +34,12 @@ type pendingReader struct {
 }
 
 type relaySource struct {
+	// mu serializes this camera's cache update, live fan-out and cached-GOP
+	// replay. It is per source (not global) so one camera replaying a large GOP
+	// to a joining reader cannot stall the RTP forwarding of every other
+	// camera.
+	mu      sync.Mutex
+	closed  bool
 	stream  *gortsplib.ServerStream
 	gop     *gopCache
 	pending map[*gortsplib.ServerSession]pendingReader
@@ -70,7 +76,7 @@ type Relay struct {
 	Logf         func(string, ...any)
 
 	srv     *gortsplib.Server
-	mu      sync.Mutex
+	mu      sync.RWMutex // guards sources map only
 	sources map[string]*relaySource
 }
 
@@ -101,13 +107,24 @@ func (r *Relay) Initialize() error {
 // Close stops the server and drops all streams.
 func (r *Relay) Close() {
 	r.mu.Lock()
+	old := make([]*relaySource, 0, len(r.sources))
 	for p, src := range r.sources {
-		src.stream.Close()
+		old = append(old, src)
 		delete(r.sources, p)
 	}
 	r.mu.Unlock()
+	closeSources(old)
 	if r.srv != nil {
 		r.srv.Close()
+	}
+}
+
+func closeSources(sources []*relaySource) {
+	for _, src := range sources {
+		src.mu.Lock()
+		src.closed = true
+		src.mu.Unlock()
+		src.stream.Close()
 	}
 }
 
@@ -116,12 +133,6 @@ func (r *Relay) Close() {
 func (r *Relay) SetSource(path string, desc *description.Session) error {
 	path = normalize(path)
 	promoteH264PacketizationMode(desc)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if old := r.sources[path]; old != nil {
-		old.stream.Close()
-		delete(r.sources, path)
-	}
 	st := &gortsplib.ServerStream{Server: r.srv, Desc: desc}
 	if err := st.Initialize(); err != nil {
 		return err
@@ -133,7 +144,13 @@ func (r *Relay) SetSource(path string, desc *description.Session) error {
 			src.pending = make(map[*gortsplib.ServerSession]pendingReader)
 		}
 	}
+	r.mu.Lock()
+	old := r.sources[path]
 	r.sources[path] = src
+	r.mu.Unlock()
+	if old != nil {
+		closeSources([]*relaySource{old})
+	}
 	r.Logf("live source ready: %s (%d media(s), gop_cache=%v)", path, len(desc.Medias), src.gop != nil)
 	return nil
 }
@@ -169,10 +186,11 @@ func promoteH264PacketizationMode(desc *description.Session) {
 func (r *Relay) ClearSource(path string) {
 	path = normalize(path)
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if src := r.sources[path]; src != nil {
-		src.stream.Close()
-		delete(r.sources, path)
+	src := r.sources[path]
+	delete(r.sources, path)
+	r.mu.Unlock()
+	if src != nil {
+		closeSources([]*relaySource{src})
 	}
 }
 
@@ -184,19 +202,20 @@ func (r *Relay) ClearSource(path string) {
 // locks.
 func (r *Relay) WritePacketRTP(path string, media *description.Media, pkt *rtp.Packet) {
 	path = normalize(path)
-	r.mu.Lock()
-	src := r.sources[path]
+	src := r.source(path)
 	if src == nil {
-		r.mu.Unlock()
+		return
+	}
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	if src.closed {
 		return
 	}
 	if src.gop != nil {
 		src.gop.observe(media, pkt, r.Logf)
 	}
 	if len(src.pending) == 0 {
-		st := src.stream
-		r.mu.Unlock()
-		_ = st.WritePacketRTP(media, pkt)
+		_ = src.stream.WritePacketRTP(media, pkt)
 		return
 	}
 
@@ -227,7 +246,6 @@ func (r *Relay) WritePacketRTP(path string, media *description.Media, pkt *rtp.P
 		cp := *pkt
 		_ = c.sess.WritePacketRTPWithNTP(media, &cp, ntp)
 	}
-	r.mu.Unlock()
 }
 
 func sessionOutboundRTP(s *gortsplib.ServerSession) uint64 {
@@ -239,8 +257,8 @@ func sessionOutboundRTP(s *gortsplib.ServerSession) uint64 {
 }
 
 func (r *Relay) source(path string) *relaySource {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	return r.sources[normalize(path)]
 }
 
@@ -260,10 +278,16 @@ func (r *Relay) replayCachedGOP(path string, sess *gortsplib.ServerSession) bool
 		return false
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	src := r.sources[path]
-	if src == nil || src.gop == nil || !src.gop.valid || len(src.gop.entries) == 0 {
+	src := r.source(path)
+	if src == nil {
+		return false
+	}
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	if src.closed || sess.Stream() != src.stream {
+		return false
+	}
+	if src.gop == nil || !src.gop.valid || len(src.gop.entries) == 0 {
 		return false
 	}
 	start := time.Now()
@@ -356,11 +380,17 @@ func (r *Relay) OnSessionOpen(_ *gortsplib.ServerHandlerOnSessionOpenCtx) {}
 // OnSessionClose implements the handler. Drop a pending replay so a closed
 // session cannot be written to by the live fallback.
 func (r *Relay) OnSessionClose(ctx *gortsplib.ServerHandlerOnSessionCloseCtx) {
-	r.mu.Lock()
+	r.mu.RLock()
+	sources := make([]*relaySource, 0, len(r.sources))
 	for _, src := range r.sources {
-		delete(src.pending, ctx.Session)
+		sources = append(sources, src)
 	}
-	r.mu.Unlock()
+	r.mu.RUnlock()
+	for _, src := range sources {
+		src.mu.Lock()
+		delete(src.pending, ctx.Session)
+		src.mu.Unlock()
+	}
 }
 
 // OnDescribe implements the handler.

@@ -124,13 +124,15 @@ func TestRelayReplaysCachedGOPAndBridgesLive(t *testing.T) {
 
 	deadline := time.Now().Add(time.Second)
 	for {
-		r.mu.Lock()
+		r.mu.RLock()
 		src := r.sources["cam"]
+		r.mu.RUnlock()
 		pending := 0
 		if src != nil {
+			src.mu.Lock()
 			pending = len(src.pending)
+			src.mu.Unlock()
 		}
-		r.mu.Unlock()
 		if pending == 0 {
 			break
 		}
