@@ -6,6 +6,20 @@ All notable changes to Eneverre are documented here. Versions follow
 
 ## Unreleased
 
+### Added
+
+- **Push-to-talk encodes G.722 and AAC-LC on the server.** A PCM client (the
+  web UI, or Android without on-device AAC) no longer falls back to 8 kHz G.711
+  whenever the camera advertises a wideband backchannel: `Dial` auto-selects
+  G.722, then an encodable AAC-LC track, then G.711, using native pure-Go
+  codecs (`internal/g722`, `internal/aac` — MIT/CMU-Underwood/public-domain
+  JAAD, no cgo). The PCM path now uses a stateful resampler (interval-average
+  downsampling, linear upsampling) so phase carries across WebSocket chunks,
+  and PCM-encoded paths stream silence from the first frame to keep the camera
+  warm. Explicit `codec: "aac"`/`"opus"` handshakes remain passthrough; the
+  `g722` and `g711` handshake codec values pin the corresponding server-encoded
+  path. `capabilities.talk_codecs` now also reports `"g722"` when advertised.
+
 ### Security
 
 - **Privacy is authoritative and fails closed.** The operator's manual pause

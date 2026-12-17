@@ -16,15 +16,16 @@ browser client is `ui/js/util/talk-client.js`.
 | — | G.711 send-loop latency cap (400 ms) | `session.go` | High (bounds worst-case latency) | 1 const | **done** |
 | — | AAC first-word clip → client silence warm-up | client + `TALK.md` / `session.go` | High (no clip, no added latency) | done | **done** |
 | — | AAC buffer drop-oldest | `session.go` | Medium (freshness under backlog) | done | **done** |
-| 2 | Stateful resampling | `session.go` / `resample.go` | Low (subtle artifact) | ~15 lines | deferred |
+| 2 | Stateful resampling | `session.go` / `resample.go` | Low (subtle artifact) | done | **done** |
 | 3 | Parse AAC `a=fmtp` | `sdp.go` / `aac.go` | Medium (robustness on non-standard cameras) | ~40 lines | **done** (see below) |
 | A | `AudioWorklet` capture | `talk-client.js` (+ new worklet file) | High (latency + robustness) | refactor | deferred |
 
 - **#A (AudioWorklet)** is the biggest lever on talk latency and glitch-freeness,
   but it's a client-side capture refactor, not a one-liner. Do it as its own task.
-- **#2 (stateful resampling)** is *correct in principle* — today's per-chunk
-  resampling has textbook phase drift — but for 8 kHz telephony voice the audible
-  benefit is marginal. Do it only if artifacts are heard in practice.
+- **#2 (stateful resampling)** is done: `resample.go` now carries phase and
+  partial output samples across chunks (interval-average downsampling, linear
+  interpolation upsampling). It became load-bearing with server-side G.722 and
+  AAC-LC encoding at 16/48 kHz.
 - **#3 (parse AAC fmtp)** landed as Change 2 of
   [`TALK-BACKCHANNEL-LOCAL-GAPS.md`](TALK-BACKCHANNEL-LOCAL-GAPS.md) — see the
   section below.
@@ -116,8 +117,9 @@ voice. A stateful linear resampler is enough.
 
 ### Verdict
 
-Deferred. The code is technically wrong (phase drift), but the payoff for 8 kHz
-voice is small. Revisit if users report artifacts.
+Done. Implemented as a stateful `resampler` in `resample.go` (weighted-interval
+downsampling and linear upsampling with phase carried across chunks). The tests
+compare chunked output against one-shot processing across the talk rate pairs.
 
 ---
 

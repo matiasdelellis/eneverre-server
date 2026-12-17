@@ -8,21 +8,24 @@ client. The server side lives in `go/internal/server/handlers_talk.go` and
 ## Overview
 
 ```
-[Android client] ──WebSocket (PCM S16LE)──► [Eneverre] ──RTP/G.711──► [Camera backchannel]
+[Client] ──WebSocket (PCM S16LE)──► [Eneverre] ──RTP (G.722/AAC-LC/G.711)──► [Camera backchannel]
 ```
 
-The client captures mono PCM and streams it over a WebSocket. Eneverre resamples
-to 8 kHz, encodes G.711 (A-law/µ-law, chosen from the camera's SDP) and relays it
-to the camera over the RTSP backchannel. The client only sends audio; it does not
-receive camera audio on this socket (to *hear* the camera, use the normal live
-stream — HLS/WebRTC via the embedded media engine).
+The client captures mono PCM and streams it over a WebSocket. By default the
+server auto-selects the best codec the camera advertises that it can encode
+in-process — **G.722** (16 kHz, lowest latency), then **AAC-LC** (the camera's
+rate, typically 16 or 48 kHz), then **G.711** (8 kHz, A-law/µ-law) — resamples
+the PCM to that codec's rate and encodes it. The client only sends audio; it
+does not receive camera audio on this socket (to *hear* the camera, use the
+normal live stream — HLS/WebRTC via the embedded media engine).
 
-**Optional wideband (AAC).** When the camera advertises an AAC (`MPEG4-GENERIC`)
-backchannel and the client can encode AAC itself (Android's `MediaCodec` does
-this in hardware), the client may instead send **raw AAC-LC access units** and
-the server forwards them verbatim — no transcoding — to the camera's AAC track.
-This gives 16 kHz wideband audio instead of 8 kHz telephony. Select it with the
-handshake `codec` field (see below). The default remains G.711/PCM.
+**Optional client-side passthrough (AAC/Opus).** When the camera advertises an
+AAC (`MPEG4-GENERIC`) backchannel and the client can encode AAC itself
+(Android's `MediaCodec` does this in hardware), the client may instead send
+**raw AAC-LC access units** and the server forwards them verbatim — no
+transcoding — to the camera's AAC track. Select it with the handshake `codec`
+field (`"aac"`, see below). Opus is passthrough-only (`"opus"`). PCM clients
+need no `codec` field; the server does the wideband encoding itself.
 
 ## Endpoint
 
@@ -52,12 +55,17 @@ Show the push-to-talk button only when `capabilities.talk == true`.
 discovered by probing its backchannel SDP at startup. Use it to pick the codec
 instead of guessing:
 
-- If the list contains `"aac"`, send AAC (`{"codec": "aac"}`) for 16 kHz wideband.
-- `"opus"` means the camera takes raw 20 ms Opus packets (`{"codec": "opus"}`, RFC
-  7587 passthrough — the client encodes Opus itself).
-- Otherwise (or if the list is **absent/empty** — the camera was unreachable when
-  the server probed it, or the probe hasn't finished), fall back to G.711 (omit
-  `codec`). Every backchannel camera supports G.711, so this is always safe.
+- If the list contains `"g722"`, omitting `codec` (sending PCM) makes the server
+  encode G.722 at 16 kHz. It is preferred automatically for lowest latency.
+- If the list contains `"aac"`, omitting `codec` makes the server encode AAC-LC
+  from PCM in the camera's rate. A client that can encode AAC itself may instead
+  send `{"codec": "aac"}` for passthrough.
+- `"opus"` means the camera takes raw 20 ms Opus packets (`{"codec": "opus"}`,
+  RFC 7587 passthrough — the client encodes Opus itself).
+- `"g711"` is always available as the 8 kHz telephony fallback (also selectable
+  with `{"codec": "g711"}`). If the list is **absent/empty** (the camera was
+  unreachable when probed, or the probe hasn't finished), omit `codec`: the
+  server picks whatever the SDP offers when the session dials.
 
 ## Authentication
 
@@ -103,7 +111,11 @@ Client                                  Server
 1. **Handshake** — immediately after the socket opens, send a **text** message
    with the capture sample rate: `{"sampleRate": 16000}`. Must be ≥ 8000; mono
    only. Prefer a low rate — see [Bandwidth](#bandwidth).
-   - To send AAC instead of PCM, add `"codec": "aac"`:
+   - Omit `codec` (or send `"pcm"`) for the default **PCM auto path**: the
+     server picks G.722, then encodable AAC-LC, then G.711 from the camera SDP
+     and encodes it. To pin a PCM-encoded codec, send `"codec": "g722"` or
+     `"codec": "g711"`; the binary messages are still PCM.
+   - To send AAC yourself instead of PCM, add `"codec": "aac"`:
      `{"sampleRate": 16000, "codec": "aac"}`. Then the binary messages you send
      are **raw AAC-LC access units** (one AU per message), not PCM. The camera
      must expose an AAC backchannel or the socket is closed with an RTSP error.
@@ -114,7 +126,6 @@ Client                                  Server
      The camera must expose an Opus backchannel or the socket is closed with an
      RTSP error. Client-side Opus encoding is available on Android (`MediaCodec`)
      and Chrome/Edge (`WebCodecs AudioEncoder`).
-   - Omit `codec` (or send anything else) for the default G.711/PCM path.
 2. **Ready** — the server sends exactly one **text** message `{"status":"ready"}`
    once the RTSP backchannel is live (the dial takes ~1 s). Use it to switch the
    UI from "connecting" to "talking" so the user does not clip the first second
@@ -131,18 +142,22 @@ Client                                  Server
 
 ## Audio format
 
-Default (G.711) path:
+Default PCM paths (auto, `"g711"`, `"g722"`, or server-encoded AAC):
 
 | Stage | Format |
 |---|---|
 | Client → server | **PCM S16LE, mono**, any sample rate **≥ 8000 Hz** (16000 recommended — see below) |
-| Server internal | anti-alias low-pass → linear resample to **8000 Hz** |
-| Server → camera | **G.711** A-law (PCMA) or µ-law (PCMU) at 8 kHz, auto-selected from the camera SDP |
+| Server internal | stateful resample to the chosen codec's rate, then native encode: G.711 at **8 kHz**, G.722 at **16 kHz**, or AAC-LC at the **camera's rate** (e.g. 16 or 48 kHz) |
+| Server → camera | **G.711** A-law/µ-law, **G.722** (RTP clock 8 kHz, 20 ms frames), or **AAC-LC** (RFC 3640 AAC-hbr, 1024-sample AUs), selected from the camera SDP |
+
+Auto-selection order is G.722 → encodable AAC-LC → G.711. All PCM paths stream
+encoded silence from the server's first frame, so the camera channel is warm
+before the user speaks and the client does not need to send silence.
 
 Android's `AudioRecord` with `ENCODING_PCM_16BIT` already produces little-endian
 16-bit PCM, so its bytes can be sent verbatim — no conversion needed.
 
-AAC path (`"codec": "aac"`):
+AAC passthrough path (`"codec": "aac"`):
 
 | Stage | Format |
 |---|---|
@@ -179,12 +194,14 @@ that warm-up takes a fraction of a second that the camera never announces on the
 wire. Any real audio that arrives during it is dropped, clipping the start of the
 first word.
 
-The **G.711 path** never notices this: the server streams silence to the camera
-from the moment the session opens, so the channel is already warm by the time the
-user speaks. The **AAC path** is passthrough — the server sends nothing until the
-client sends the first AU — so the camera has no warm-up stream and the client
-must provide it. The server does **not** add a compensating delay on either path;
-it goes live as soon as the RTSP handshake completes.
+The **PCM paths** (G.711, G.722 and server-encoded AAC) never notice this: the
+server streams encoded silence from its first frame, so the channel is already
+warm by the time the user speaks. The **AAC passthrough path**
+(`"codec": "aac"`) is different — the server sends nothing until the client
+sends the first AU — so the camera has no warm-up stream and the client must
+provide it. Opus passthrough likewise starts only at the first client packet.
+The server does **not** add a compensating delay on any path; it goes live as
+soon as the RTSP handshake completes.
 
 **What the client must do:** as soon as it receives `{"status":"ready"}`, start
 feeding the encoder **silence** (zero-filled PCM buffers) and send those AUs
@@ -206,17 +223,19 @@ The client→server leg is **uncompressed** PCM, so its bit rate is just
 | 16000 Hz | ~256 kbps | **recommended** |
 | 8000 Hz | ~128 kbps | minimum; matches the sink exactly |
 
-The server resamples everything to **8 kHz** and encodes **G.711 (64 kbps)** for
-the camera anyway, so capturing at 48 kHz sends ~12× more data than the result
-needs **with no audio-quality gain** — the camera plays 8 kHz telephony audio
-regardless. Capture at a low rate:
+The server resamples to the selected encoder rate: **8 kHz** for G.711, **16 kHz**
+for G.722, or the **camera's AAC rate** (often 16 kHz, 48 kHz on thingino/
+prudynt). On a G.711-only camera, capturing at 48 kHz sends ~12× more data than
+the 8 kHz result needs with no quality gain; on a 16 kHz or 48 kHz AAC camera,
+the extra capture bandwidth preserves the wideband signal. Capture at:
 
-- **16000 Hz** is the sweet spot: ~⅓ the bandwidth of 48 kHz, broad device
-  support, and it gives the server's anti-alias filter clean input. No audible
-  loss vs 48 kHz for this use case.
-- **8000 Hz** is the absolute minimum and matches the final sink one-to-one;
-  use it on constrained cellular uplinks if `AudioRecord` supports it on the
-  device.
+- **16000 Hz** is the sweet spot for constrained/unknown cameras: low uplink,
+  broad device support, and enough bandwidth for G.722/16 kHz AAC (48 kHz AAC
+  cameras upsample server-side).
+- **48000 Hz** gives the best quality on a 48 kHz AAC camera (avoids the
+  upsampling step) and is fine on a LAN.
+- **8000 Hz** is the absolute minimum and matches G.711 one-to-one; use it on
+  constrained cellular uplinks if `AudioRecord` supports it on the device.
 
 Set `SAMPLE_RATE` accordingly in the examples below and announce the same value
 in the handshake. (Push-to-talk is bursty — bandwidth is only spent while the
@@ -285,17 +304,19 @@ Request `RECORD_AUDIO` at runtime (API 23+) before starting.
 ### Choosing the codec
 
 Read `capabilities.talk_codecs` from `GET /api/cameras` (see
-[Capability discovery](#capability-discovery)) and prefer AAC when the camera
-offers it — it gives 16 kHz wideband instead of 8 kHz telephony. `"opus"` (raw
-20 ms Opus packets, RFC 7587 passthrough) is an option for clients that can
-encode Opus themselves:
+[Capability discovery](#capability-discovery)). The simplest choice is to send
+PCM (omit `codec`) for every camera: the server auto-selects G.722, then AAC-LC,
+then G.711 and does the encoding itself. Android may optionally pass
+`{"codec": "aac"}` when it can encode AAC-LC in hardware (`MediaCodec`) to
+offload the server and get wideband audio; `"opus"` (raw 20 ms Opus packets, RFC
+7587 passthrough) is also available for clients that encode Opus themselves:
 
 ```kotlin
 val useAac = camera.capabilities.talkCodecs?.contains("aac") == true
 ```
 
-Pass that to the client (`aac = useAac`). When the list is absent or lacks
-`"aac"`, use the default PCM/G.711 path — every backchannel camera supports it.
+Pass that to the client (`aac = useAac`). When `aac` is false, keep the default
+PCM handshake — the server still picks the best codec the camera supports.
 
 ### Push-to-talk client
 
@@ -315,7 +336,8 @@ import kotlin.concurrent.thread
  * @param baseWsUrl e.g. "wss://nvr.example.com"
  * @param token     the Bearer access token used for the REST API
  * @param aac       true to encode AAC-LC on-device (only if the camera lists
- *                  "aac" in capabilities.talk_codecs); false sends raw PCM/G.711
+ *                  "aac" in capabilities.talk_codecs); false sends raw PCM
+ *                  (the server picks G.722/AAC-LC/G.711 from the camera SDP)
  */
 class TalkClient(
     private val baseWsUrl: String,
@@ -378,7 +400,7 @@ class TalkClient(
         })
     }
 
-    /** Default path: stream raw mono S16LE PCM; the server resamples + encodes G.711. */
+    /** Default path: stream raw mono S16LE PCM; the server picks and encodes the best camera codec. */
     @Suppress("MissingPermission")
     private fun startRecordingPCM(webSocket: WebSocket) {
         val minBuf = AudioRecord.getMinBufferSize(
@@ -534,7 +556,7 @@ public class TalkClient {
     private final String baseWsUrl;   // e.g. "wss://nvr.example.com"
     private final String camId;
     private final String token;       // Bearer access token used for the REST API
-    private final boolean aac;        // true → encode AAC-LC on-device; false → PCM/G.711
+    private final boolean aac;        // true → encode AAC-LC on-device; false → PCM (server encodes)
     private final Listener listener;
 
     private final OkHttpClient client = new OkHttpClient.Builder()
@@ -602,7 +624,7 @@ public class TalkClient {
         });
     }
 
-    /** Default path: stream raw mono S16LE PCM; the server resamples + encodes G.711. */
+    /** Default path: stream raw mono S16LE PCM; the server picks and encodes the best camera codec. */
     @SuppressWarnings("MissingPermission")
     private void startRecordingPCM(final WebSocket webSocket) {
         int minBuf = AudioRecord.getMinBufferSize(
@@ -750,9 +772,10 @@ button.setOnTouchListener((v, event) -> {
 - **Wait for `ready` before speaking.** The `onReady` callback marks the moment
   the camera is actually playing your audio; speaking earlier clips the start.
 - **Show the button only when `capabilities.talk` is true** (from `/api/cameras`).
-- **Prefer AAC only when `capabilities.talk_codecs` contains `"aac"`.** Otherwise
-  use PCM/G.711 — it always works. If you send AAC to a camera without an AAC
-  backchannel the server closes the socket with an `RTSP error`.
+- **PCM works with every camera** (the server picks G.722/AAC-LC/G.711 from the
+  SDP). Only send client-encoded AAC (`"codec": "aac"`) when
+  `capabilities.talk_codecs` contains `"aac"`; otherwise the server closes the
+  socket with an `RTSP error`.
 - **AAC: one raw access unit per binary message**, AAC-LC / mono / same rate as
   the camera track (16 kHz here). Don't prepend ADTS (the server tolerates it but
   raw AUs from `MediaCodec` are what you want) and skip the codec-config buffer.

@@ -2,8 +2,10 @@ package backchannel
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	neturl "net/url"
 	"strings"
@@ -15,8 +17,12 @@ import (
 	"github.com/bluenviron/gortsplib/v5/pkg/base"
 	"github.com/bluenviron/gortsplib/v5/pkg/description"
 	"github.com/bluenviron/gortsplib/v5/pkg/format"
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
 	"github.com/pion/rtcp"
 	"github.com/pion/rtp"
+
+	nativeaac "eneverre/internal/aac"
+	"eneverre/internal/g722"
 )
 
 func TestRedactURLError(t *testing.T) {
@@ -63,6 +69,10 @@ type testCamera struct {
 }
 
 func newTestCamera(t *testing.T) *testCamera {
+	return newTestCameraWithBackchannel(t, &format.G711{PayloadTyp: 8, SampleRate: 8000, ChannelCount: 1})
+}
+
+func newTestCameraWithBackchannel(t *testing.T, backFormat format.Format) *testCamera {
 	t.Helper()
 
 	// Take a free port and hand it to the server. The gap between closing the
@@ -90,7 +100,7 @@ func newTestCamera(t *testing.T) *testCamera {
 			{
 				Type:          description.MediaTypeAudio,
 				IsBackChannel: true,
-				Formats:       []format.Format{&format.G711{PayloadTyp: 8, SampleRate: 8000, ChannelCount: 1}},
+				Formats:       []format.Format{backFormat},
 			},
 		}},
 	}
@@ -191,6 +201,133 @@ func TestSessionTalksToCamera(t *testing.T) {
 		}
 		if pkts[i].SSRC != pkts[0].SSRC {
 			t.Error("SSRC changed mid-stream")
+		}
+	}
+}
+
+func pcm16kBytes(n int) []byte {
+	out := make([]byte, n*2)
+	for i := range n {
+		v := int16(12000 * math.Sin(2*math.Pi*440*float64(i)/16000))
+		binary.LittleEndian.PutUint16(out[i*2:], uint16(v))
+	}
+	return out
+}
+
+// A PCM client talking to an AAC-LC backchannel gets server-encoded AUs (no
+// client-side MediaCodec/WebCodecs): the camera track is 48 kHz mono, the
+// client feeds 16 kHz PCM, and the server resamples, encodes and packetizes.
+func TestSessionEncodesAACFromPCM(t *testing.T) {
+	cfg := &mpeg4audio.AudioSpecificConfig{
+		Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 48000,
+		ChannelConfig: 1, ChannelCount: 1,
+	}
+	back := &format.MPEG4Audio{
+		PayloadTyp: 97, Config: cfg,
+		SizeLength: 13, IndexLength: 3, IndexDeltaLength: 3,
+	}
+	cam := newTestCameraWithBackchannel(t, back)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	sess, err := Dial(ctx, cam.url(), "")
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer sess.Close()
+	if sess.Codec() != codecAAC {
+		t.Fatalf("Codec() = %q, want %q", sess.Codec(), codecAAC)
+	}
+
+	sess.FeedPCM(pcm16kBytes(4096), 16000)
+	select {
+	case <-cam.played:
+	case <-time.After(5 * time.Second):
+		t.Fatal("camera received no AAC RTP within 5s")
+	}
+
+	pkts := cam.received()
+	dec, err := nativeaac.NewDecoder([]byte{0x11, 0x88}) // AAC-LC 48 kHz mono
+	if err != nil {
+		t.Fatalf("NewDecoder: %v", err)
+	}
+	for i, pkt := range pkts[:3] {
+		if pkt.PayloadType != 97 {
+			t.Fatalf("packet %d payload type = %d, want 97", i, pkt.PayloadType)
+		}
+		if i > 0 {
+			if pkt.SequenceNumber != pkts[i-1].SequenceNumber+1 {
+				t.Fatalf("sequence jumped %d -> %d", pkts[i-1].SequenceNumber, pkt.SequenceNumber)
+			}
+			if pkt.Timestamp != pkts[i-1].Timestamp+1024 {
+				t.Fatalf("timestamp stepped %d -> %d, want +1024", pkts[i-1].Timestamp, pkt.Timestamp)
+			}
+		}
+		if !pkts[0].Marker {
+			t.Fatal("first packet has no marker bit")
+		}
+		if len(pkt.Payload) < 4 {
+			t.Fatalf("packet %d payload too short: %d", i, len(pkt.Payload))
+		}
+		// RFC 3640 AAC-hbr with 13-bit size + 3-bit index: two 16-bit bytes
+		// of AU-header length, then a 16-bit AU header, then the AU.
+		if got := binary.BigEndian.Uint16(pkt.Payload[:2]); got != 16 {
+			t.Fatalf("packet %d AU-headers-length = %d, want 16", i, got)
+		}
+		pcm, err := dec.Decode(nil, pkt.Payload[4:])
+		if err != nil {
+			t.Fatalf("packet %d decode: %v", i, err)
+		}
+		if len(pcm) != 1024 {
+			t.Fatalf("packet %d decoded %d samples, want 1024", i, len(pcm))
+		}
+	}
+}
+
+// A PCM client talking to a G.722 backchannel gets server-encoded 20 ms frames
+// with the RFC 3551 8 kHz RTP clock (timestamp +160 per 320 PCM samples).
+func TestSessionEncodesG722FromPCM(t *testing.T) {
+	cam := newTestCameraWithBackchannel(t, &format.G722{})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	sess, err := Dial(ctx, cam.url(), "")
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer sess.Close()
+	if sess.Codec() != codecG722 {
+		t.Fatalf("Codec() = %q, want %q", sess.Codec(), codecG722)
+	}
+
+	sess.FeedPCM(pcm16kBytes(640), 16000)
+	select {
+	case <-cam.played:
+	case <-time.After(5 * time.Second):
+		t.Fatal("camera received no G.722 RTP within 5s")
+	}
+
+	pkts := cam.received()
+	var dec g722.Decoder
+	pcm := make([]int16, G722FrameSamples)
+	for i, pkt := range pkts[:3] {
+		if pkt.PayloadType != 9 {
+			t.Fatalf("packet %d payload type = %d, want 9", i, pkt.PayloadType)
+		}
+		if len(pkt.Payload) != G722FrameSamples/2 {
+			t.Fatalf("packet %d payload = %d bytes, want %d", i, len(pkt.Payload), G722FrameSamples/2)
+		}
+		if i > 0 {
+			if pkt.SequenceNumber != pkts[i-1].SequenceNumber+1 {
+				t.Fatalf("sequence jumped %d -> %d", pkts[i-1].SequenceNumber, pkt.SequenceNumber)
+			}
+			if pkt.Timestamp != pkts[i-1].Timestamp+G722RTPTicks {
+				t.Fatalf("timestamp stepped %d -> %d, want +%d",
+					pkts[i-1].Timestamp, pkt.Timestamp, G722RTPTicks)
+			}
+		}
+		if n := dec.Decode(pcm, pkt.Payload); n != G722FrameSamples {
+			t.Fatalf("packet %d decoded %d samples, want %d", i, n, G722FrameSamples)
 		}
 	}
 }

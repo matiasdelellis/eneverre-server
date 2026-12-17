@@ -176,7 +176,10 @@ internal/mediaauth            short-lived camera/surface-scoped HMAC media + RTS
 internal/thingino             PTZ move + JPEG snapshot HTTP calls
 internal/events               event model + record/list/get/delete
 internal/updates              Android auto-update store + per-track registry
-internal/backchannel          ONVIF Profile T backchannel + G.711/RTP (push-to-talk)
+internal/backchannel          ONVIF Profile T backchannel + G.711/G.722/AAC RTP (push-to-talk)
+internal/aac                  native AAC-LC encoder/decoder (go2rtc, MIT; decoder from JAAD)
+internal/g722                 native G.722 encoder/decoder (CMU/Underwood license)
+internal/bits                 bit reader/writer (go2rtc, MIT)
 internal/diskfree             shared statfs wrapper (Available/Total), unix + Windows
 internal/timeutil             shared unix-or-RFC3339 timestamp parsing
 internal/metrics              Prometheus + JSON instrumentation (/api/metrics{,/json})

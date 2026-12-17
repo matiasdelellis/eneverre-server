@@ -74,9 +74,9 @@ func TestAlawSegment(t *testing.T) {
 
 // --- Resampling -----------------------------------------------------------
 
-func TestResampleLinearIdentity(t *testing.T) {
+func TestResamplerIdentity(t *testing.T) {
 	in := []int16{1, 2, 3, 4}
-	out := resampleLinear(in, 8000, 8000)
+	out := newResampler(8000, 8000).process(in)
 	if len(out) != len(in) {
 		t.Fatalf("identity resample length = %d, want %d", len(out), len(in))
 	}
@@ -87,46 +87,59 @@ func TestResampleLinearIdentity(t *testing.T) {
 	}
 }
 
-func TestResampleLinearLengths(t *testing.T) {
+func TestResamplerLengths(t *testing.T) {
 	in := make([]int16, 100)
-	if got := len(resampleLinear(in, 16000, 8000)); got != 50 {
+	if got := len(newResampler(16000, 8000).process(in)); got != 50 {
 		t.Errorf("downsample 16k→8k length = %d, want 50", got)
 	}
-	if got := len(resampleLinear(in, 8000, 16000)); got != 200 {
-		t.Errorf("upsample 8k→16k length = %d, want 200", got)
+	if got := len(newResampler(8000, 16000).process(in)); got != 199 {
+		t.Errorf("upsample 8k→16k length = %d, want 199", got)
 	}
-	if got := len(resampleLinear(nil, 48000, 8000)); got != 0 {
-		t.Errorf("resample(nil) length = %d, want 0", got)
+	if got := newResampler(48000, 8000).process(nil); len(got) != 0 {
+		t.Errorf("resample(nil) length = %d, want 0", len(got))
 	}
 }
 
-func TestResampleLinearConstant(t *testing.T) {
-	// Linear interpolation of a constant signal is that same constant.
+func TestResamplerConstant(t *testing.T) {
 	in := make([]int16, 48)
 	for i := range in {
 		in[i] = 1234
 	}
-	for i, v := range resampleLinear(in, 48000, 8000) {
-		if v != 1234 {
-			t.Errorf("constant resample[%d] = %d, want 1234", i, v)
+	for _, rates := range [][2]int{{48000, 8000}, {8000, 48000}, {44100, 16000}} {
+		out := newResampler(rates[0], rates[1]).process(in)
+		if len(out) == 0 {
+			t.Fatalf("%d→%d produced no output", rates[0], rates[1])
+		}
+		for i, v := range out {
+			if v != 1234 {
+				t.Errorf("%d→%d constant resample[%d] = %d, want 1234", rates[0], rates[1], i, v)
+			}
 		}
 	}
 }
 
-func TestLowPassForDecimation(t *testing.T) {
-	in := []int16{5, 5, 5, 5, 5, 5}
-	// Anti-alias only applies when downsampling; equal/higher target is a no-op.
-	if out := lowPassForDecimation(in, 8000, 8000); &out[0] != &in[0] {
-		t.Error("lowPassForDecimation should return input unchanged when toRate >= fromRate")
-	}
-	// Moving average of a constant is that constant, and length is preserved.
-	out := lowPassForDecimation(in, 48000, 8000)
-	if len(out) != len(in) {
-		t.Fatalf("lowPass length = %d, want %d", len(out), len(in))
-	}
-	for i, v := range out {
-		if v != 5 {
-			t.Errorf("lowPass constant[%d] = %d, want 5", i, v)
+func TestResamplerPhaseContinuousAcrossChunks(t *testing.T) {
+	for _, rates := range [][2]int{{44100, 16000}, {48000, 16000}, {16000, 48000}} {
+		in := make([]int16, 4096)
+		for i := range in {
+			in[i] = int16(i*37%30000 - 15000)
+		}
+		whole := newResampler(rates[0], rates[1]).process(in)
+
+		r := newResampler(rates[0], rates[1])
+		var chunked []int16
+		for i := 0; i < len(in); i += 317 {
+			end := min(i+317, len(in))
+			chunked = append(chunked, r.process(in[i:end])...)
+		}
+		if len(chunked) != len(whole) {
+			t.Errorf("%d→%d chunked length = %d, want %d", rates[0], rates[1], len(chunked), len(whole))
+			continue
+		}
+		for i := range whole {
+			if chunked[i] != whole[i] {
+				t.Fatalf("%d→%d phase mismatch at sample %d: %d != %d", rates[0], rates[1], i, chunked[i], whole[i])
+			}
 		}
 	}
 }

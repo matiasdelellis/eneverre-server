@@ -70,7 +70,7 @@ func TestSelectBackchannelThingino(t *testing.T) {
 		wantPT  uint8
 		control string
 	}{
-		{"", codecPCMA, 8, "track0"},
+		{"", codecAAC, 97, "track0"},
 		{"PCMA", codecPCMA, 8, "track0"},
 		{"PCMU", codecPCMU, 0, "track0"},
 		{"AAC", codecAAC, 97, "track0"},
@@ -256,6 +256,65 @@ func TestProbeLabelsThingino(t *testing.T) {
 	}
 }
 
+func TestSelectBackchannelAutoPrefersG722(t *testing.T) {
+	const raw = `v=0
+o=- 0 0 IN IP4 127.0.0.1
+s=-
+t=0 0
+m=audio 0 RTP/AVP 9 8
+a=control:talk
+a=sendonly
+a=rtpmap:9 G722/8000
+a=rtpmap:8 PCMA/8000
+`
+	desc := parseSession(t, raw)
+	pick, err := selectBackchannel(desc, raw, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pick.codec != codecG722 {
+		t.Fatalf("codec = %q, want %q", pick.codec, codecG722)
+	}
+	if got := probeLabels(desc, raw); strings.Join(got, ",") != "g722,g711" {
+		t.Errorf("labels = %v, want [g722 g711]", got)
+	}
+}
+
+func TestSelectBackchannelAutoSkipsUnsupportedAAC(t *testing.T) {
+	// SBR AAC (extension type set) cannot be encoded by the native AAC-LC
+	// encoder; auto-selection must fall through to G.711.
+	const raw = `v=0
+o=- 0 0 IN IP4 127.0.0.1
+s=-
+t=0 0
+m=audio 0 RTP/AVP 97 8
+a=control:talk
+a=sendonly
+a=rtpmap:97 mpeg4-generic/44100/1
+a=fmtp:97 streamtype=5;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=2b8a0800
+a=rtpmap:8 PCMA/8000
+`
+	desc := parseSession(t, raw)
+	pick, err := selectBackchannel(desc, raw, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pick.codec != codecPCMA {
+		t.Fatalf("codec = %q, want %q", pick.codec, codecPCMA)
+	}
+}
+
+func TestCanonicalCodecExplicitG711(t *testing.T) {
+	desc := parseSession(t, thinginoSDP)
+	pick, err := selectBackchannel(desc, thinginoSDP, "G711")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pick.codec != codecPCMA {
+		t.Fatalf("codec = %q, want %q", pick.codec, codecPCMA)
+	}
+}
+
 // The TP-Link advertises no send-capable track, so it reports no talk codecs
 // even though it has an audio track.
 func TestProbeLabelsNoBackchannel(t *testing.T) {
@@ -280,6 +339,8 @@ func TestCanonicalCodec(t *testing.T) {
 	for in, want := range map[string]string{
 		"pcma": codecPCMA, "PCMA": codecPCMA, " alaw ": codecPCMA,
 		"pcmu": codecPCMU, "mulaw": codecPCMU,
+		"g711": codecG711, "G.711": codecG711,
+		"g722": codecG722, "G.722": codecG722,
 		"aac": codecAAC, "mpeg4-generic": codecAAC,
 		"opus": codecOPUS,
 		"":     "", "vorbis": "",

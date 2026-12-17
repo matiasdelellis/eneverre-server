@@ -17,8 +17,9 @@ const TAIL_GRACE_MS = 250;
 // never calls getUserMedia and never stops the stream's tracks — separating the
 // slow mic-permission step from the connection means start() only pays the
 // WebSocket + RTSP dial. start() opens the /talk WebSocket and streams mono
-// S16LE PCM at the browser's native sample rate (the server resamples to 8 kHz
-// and relays G.711 to the camera's ONVIF backchannel); stop() closes the socket
+// S16LE PCM at the browser's native sample rate (the server auto-selects the
+// best PCM-encodable camera backchannel codec — G.722, AAC-LC or G.711 — and
+// resamples/encodes in-process); stop() closes the socket
 // but leaves the mic running. onReady fires once the server signals the camera
 // backchannel is live (UI: connecting → talking); onEnd fires once when the
 // session ends for any reason (server close, error, stop).

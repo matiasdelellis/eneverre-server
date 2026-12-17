@@ -1,6 +1,11 @@
 package backchannel
 
-import "github.com/bluenviron/gortsplib/v5/pkg/format"
+import (
+	"github.com/bluenviron/gortsplib/v5/pkg/format"
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
+
+	nativeaac "eneverre/internal/aac"
+)
 
 // AACFrameSamples is the default number of PCM samples one AAC-LC access unit
 // represents (the AAC-hbr frame length). It is the RTP timestamp increment per
@@ -42,4 +47,22 @@ func aacFrameSamples(f *format.MPEG4Audio) uint32 {
 		return 2048
 	}
 	return AACFrameSamples
+}
+
+// aacEncodable reports whether the in-process AAC-LC encoder can produce
+// access units matching this camera track: AAC-LC, no SBR/PS extension,
+// 1024-sample frames, mono, and one of the standard sample rates. The talk
+// uplink is mono PCM, so stereo camera tracks fall back to G.711.
+func aacEncodable(f *format.MPEG4Audio) bool {
+	if f == nil || f.Config == nil {
+		return false
+	}
+	c := f.Config
+	if c.Type != mpeg4audio.ObjectTypeAACLC || c.ExtensionType != 0 {
+		return false
+	}
+	if c.FrameLengthFlag || c.DependsOnCoreCoder || c.ChannelCount != 1 {
+		return false
+	}
+	return nativeaac.SupportsRate(uint32(c.SampleRate))
 }

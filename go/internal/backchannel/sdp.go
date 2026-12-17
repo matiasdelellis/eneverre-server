@@ -13,6 +13,8 @@ import (
 const (
 	codecPCMA = "PCMA"
 	codecPCMU = "PCMU"
+	codecG711 = "G711"
+	codecG722 = "G722"
 	codecAAC  = "AAC"
 	codecOPUS = "OPUS"
 )
@@ -26,9 +28,11 @@ type backchannelPick struct {
 }
 
 // selectBackchannel chooses the backchannel media and codec from a parsed
-// session description: forceCodec ("PCMA"/"PCMU"/"AAC"/"OPUS") narrows to
-// tracks advertising that codec, and empty prefers G.711 (PCMA over PCMU
-// within a track), then AAC, then Opus.
+// session description: forceCodec ("PCMA"/"PCMU"/"G711"/"G722"/"AAC"/"OPUS")
+// narrows to tracks advertising that codec, and empty auto-selects the best
+// PCM-encodable track: G.722 first (lowest latency wideband), then encodable
+// AAC-LC, then G.711 (PCMA over PCMU within a track). Opus is passthrough-only
+// and is never auto-selected for a PCM client.
 //
 // Only tracks the SDP advertises as send-capable are considered. The
 // hand-rolled parser had one more step — talk to any audio track at all when
@@ -68,6 +72,12 @@ func selectBackchannel(desc *description.Session, rawSDP, forceCodec string) (*b
 	}
 
 	if want := canonicalCodec(forceCodec); want != "" {
+		if want == codecG711 {
+			if pick := pickCodecs(sendable, []string{codecPCMA, codecPCMU}); pick != nil {
+				return pick, nil
+			}
+			return nil, fmt.Errorf("no send-capable G.711 audio track in SDP")
+		}
 		for _, m := range sendable {
 			if f := formatFor(m, want); f != nil {
 				return &backchannelPick{media: m, forma: f, codec: want}, nil
@@ -76,16 +86,23 @@ func selectBackchannel(desc *description.Session, rawSDP, forceCodec string) (*b
 		return nil, fmt.Errorf("no send-capable %s audio track in SDP", want)
 	}
 
-	// G.711 first (and PCMA before PCMU within one track), then AAC, then Opus
-	// — each pass scanning every send-capable track before the next codec.
-	for _, pass := range [][]string{{codecPCMA, codecPCMU}, {codecAAC}, {codecOPUS}} {
-		for _, m := range sendable {
-			for _, want := range pass {
-				if f := formatFor(m, want); f != nil {
-					return &backchannelPick{media: m, forma: f, codec: want}, nil
-				}
+	// G.722 first (lowest-latency wideband), then AAC-LC that the in-process
+	// encoder supports, then G.711 (PCMA before PCMU within one track). Each
+	// pass scans every send-capable track before moving to the next codec.
+	for _, m := range sendable {
+		if f := formatFor(m, codecG722); f != nil {
+			return &backchannelPick{media: m, forma: f, codec: codecG722}, nil
+		}
+	}
+	for _, m := range sendable {
+		if f := formatFor(m, codecAAC); f != nil {
+			if aacf, ok := f.(*format.MPEG4Audio); ok && aacEncodable(aacf) {
+				return &backchannelPick{media: m, forma: f, codec: codecAAC}, nil
 			}
 		}
+	}
+	if pick := pickCodecs(sendable, []string{codecPCMA, codecPCMU}); pick != nil {
+		return pick, nil
 	}
 
 	// A send-capable track whose payload types carry no usable a=rtpmap parses
@@ -97,6 +114,18 @@ func selectBackchannel(desc *description.Session, rawSDP, forceCodec string) (*b
 		}
 	}
 	return nil, fmt.Errorf("no send-capable audio track offers a codec we can encode")
+}
+
+// pickCodecs scans every send-capable track for the first of want in order.
+func pickCodecs(sendable []*description.Media, want []string) *backchannelPick {
+	for _, m := range sendable {
+		for _, codec := range want {
+			if f := formatFor(m, codec); f != nil {
+				return &backchannelPick{media: m, forma: f, codec: codec}
+			}
+		}
+	}
+	return nil
 }
 
 // prepareMedia pins the media to the chosen format and marks it as a back
@@ -132,6 +161,8 @@ func formatCodec(f format.Format) string {
 		return codecPCMA
 	case *format.MPEG4Audio:
 		return codecAAC
+	case *format.G722:
+		return codecG722
 	case *format.Opus:
 		return codecOPUS
 	}
@@ -164,6 +195,10 @@ func canonicalCodec(name string) string {
 		return codecPCMA
 	case codecPCMU, "ULAW", "MULAW", "G711U":
 		return codecPCMU
+	case codecG711, "G.711":
+		return codecG711
+	case codecG722, "G.722", "G722_64":
+		return codecG722
 	case codecAAC, "MPEG4-GENERIC":
 		return codecAAC
 	case codecOPUS:
@@ -196,8 +231,8 @@ func sdpDirections(raw string) []string {
 }
 
 // probeLabels maps the send-capable audio tracks of a session description to
-// the client-facing codec labels: "aac" for an MPEG4-GENERIC track, "g711" for
-// PCMA/PCMU, "opus" for Opus. One track can yield several labels (thingino
+// the client-facing codec labels: "aac" for an MPEG4-GENERIC track, "g722" for
+// G.722, "g711" for PCMA/PCMU, "opus" for Opus. One track can yield several labels (thingino
 // advertises a single backchannel track carrying AAC, Opus and G.711 payload
 // types); labels are deduplicated and ordered as they appear in the SDP.
 // Unsupported codecs are skipped.
@@ -227,6 +262,8 @@ func probeLabels(desc *description.Session, rawSDP string) []string {
 				label = "aac"
 			case codecPCMA, codecPCMU:
 				label = "g711"
+			case codecG722:
+				label = "g722"
 			case codecOPUS:
 				label = "opus"
 			default:

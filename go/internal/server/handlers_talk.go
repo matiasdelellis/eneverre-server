@@ -157,12 +157,12 @@ func (a *App) CloseTalk(camID string) {
 
 // handleTalk streams push-to-talk audio from a client to a camera's ONVIF
 // Profile T backchannel. The client connects a WebSocket, sends a JSON handshake
-// {"sampleRate": N, "codec": "aac"|"opus"?}, then a stream of binary audio
-// frames. With the default (G.711) codec the client sends S16LE PCM and the
-// server resamples to 8 kHz and encodes G.711; with "aac" the client sends raw
-// AAC-LC access units it encoded itself and the server forwards them to the
-// camera's MPEG4-GENERIC track; with "opus" the client sends raw 20 ms Opus
-// packets forwarded to the camera's Opus track (see internal/backchannel). At
+// {"sampleRate": N, "codec": "aac"|"opus"|"g722"|"g711"?}, then a stream of
+// binary audio frames. With no codec the client sends S16LE PCM and the server
+// auto-selects the best PCM-encodable track and transcodes: G.722, then
+// AAC-LC, then G.711 (see internal/backchannel). The explicit "g722"/"g711"
+// values pin one of those PCM-encoded paths; "aac" is AAC-LC passthrough (the
+// client sends raw AUs) and "opus" is Opus passthrough (raw 20 ms packets). At
 // most one session per camera.
 //
 // Auth: the access token comes via the Sec-WebSocket-Protocol carrier or a
@@ -261,11 +261,13 @@ func (a *App) handleTalk(w http.ResponseWriter, r *http.Request) {
 
 	// Handshake first: the client's initial JSON message selects the backchannel
 	// codec, so it must be read before dialing the camera. Fields:
-	//   {"sampleRate": N, "codec": "aac" | "opus"}
-	// codec defaults to G.711 (uncompressed PCM uplink, resampled to 8 kHz);
-	// "aac" (or "mpeg4-generic") pins the camera's MPEG4-GENERIC track and
-	// forwards raw AAC-LC access units the client encodes itself; "opus" pins
-	// the Opus track and forwards raw 20 ms Opus packets (RFC 7587).
+	//   {"sampleRate": N, "codec": "aac" | "opus" | "g722" | "g711"}
+	// No codec (or "pcm") is the PCM uplink: the server auto-selects G.722,
+	// encodable AAC-LC or G.711 and encodes in-process. "g722"/"g711" pin one
+	// of those PCM-encoded paths; "aac" (or "mpeg4-generic") pins the camera's
+	// MPEG4-GENERIC track and forwards raw AAC-LC access units the client
+	// encodes itself; "opus" pins the Opus track and forwards raw 20 ms Opus
+	// packets (RFC 7587).
 	conn.SetReadDeadline(time.Now().Add(talkPongWait))
 	_, msg, err := conn.ReadMessage()
 	if err != nil {
@@ -284,13 +286,27 @@ func (a *App) handleTalk(w http.ResponseWriter, r *http.Request) {
 	forceCodec := ""
 	aac := strings.EqualFold(init.Codec, "aac") || strings.EqualFold(init.Codec, "mpeg4-generic")
 	opus := strings.EqualFold(init.Codec, "opus")
+	g722 := strings.EqualFold(init.Codec, "g722")
+	g711 := strings.EqualFold(init.Codec, "g711")
 	switch {
 	case aac:
 		forceCodec = "AAC"
 	case opus:
 		forceCodec = "OPUS"
+	case g722:
+		if init.SampleRate < backchannel.TargetRate {
+			release()
+			return
+		}
+		forceCodec = "G722"
+	case g711:
+		if init.SampleRate < backchannel.TargetRate {
+			release()
+			return
+		}
+		forceCodec = "G711"
 	case init.SampleRate < backchannel.TargetRate:
-		// G.711 path needs a source rate we can resample down to 8 kHz.
+		// The PCM path needs at least an 8 kHz source rate.
 		release()
 		return
 	}
@@ -386,10 +402,11 @@ func (a *App) handleTalk(w http.ResponseWriter, r *http.Request) {
 	}()
 	defer close(pingDone)
 
-	// Audio: a stream of binary messages — S16LE PCM for G.711, raw AAC-LC
-	// access units for AAC, or raw 20 ms Opus packets for Opus. Any non-binary
-	// message (a stray text frame) is ignored; pongs and audio both refresh the
-	// read deadline.
+	// Audio: a stream of binary messages — S16LE PCM for the PCM paths
+	// (G.711/G.722/server-encoded AAC), raw AAC-LC access units for AAC
+	// passthrough, or raw 20 ms Opus packets for Opus passthrough. Any
+	// non-binary message (a stray text frame) is ignored; pongs and audio both
+	// refresh the read deadline.
 	for {
 		mt, msg, err := conn.ReadMessage()
 		if err != nil {

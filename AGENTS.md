@@ -44,8 +44,9 @@ embedded media engine adds `gortsplib` (RTSP client) + `mediacommon` (fMP4) +
   message).
 - [`doc/PLANS/TALK-AUDIO-QUALITY.md`](doc/PLANS/TALK-AUDIO-QUALITY.md) —
   talk audio-quality work: what's done (G.711 latency cap, client-side AAC
-  silence warm-up + no server settle, AAC drop-oldest) and what's deferred
-  (stateful resampling, AAC `a=fmtp` parsing, `AudioWorklet` capture).
+  silence warm-up + no server settle, AAC drop-oldest, AAC `a=fmtp` parsing,
+  stateful resampling, native server-side G.722/AAC-LC encoding) and what's
+  deferred (`AudioWorklet` capture).
 - [`doc/PLANS/TALK-BACKCHANNEL-LOCAL-GAPS.md`](doc/PLANS/TALK-BACKCHANNEL-LOCAL-GAPS.md) —
   superseded: the additive plan to close the backchannel gaps inside the
   hand-rolled client. The gortsplib swap below was done instead.
@@ -286,10 +287,13 @@ All code lives under `go/` (module `eneverre`).
   and no direction has no back channel; a send-capable track with no usable
   `a=rtpmap` is assumed to be G.711. SETUP covers the back channel alone, never
   every media: the recorder already holds a session for the video.
-  `Session.FeedPCM` takes native-rate mono S16LE and does anti-alias LPF →
-  linear resample to 8 kHz → G.711 (A-law/µ-law) → 160-sample RTP frames every
-  20 ms, packetized by `rtplpcm`. AAC and Opus are **passthrough** (no
-  server-side encode/decode, no cgo): `FeedAU` forwards client-encoded AAC-LC
+  `Session.FeedPCM` takes native-rate mono S16LE and uses a stateful resampler
+  (`resample.go`) to the negotiated rate, then encodes in-process: G.711
+  (A-law/µ-law, 8 kHz, 20 ms frames), native G.722 (16 kHz, 20 ms frames, RTP
+  clock 8 kHz) or native AAC-LC (camera rate, 1024-sample frames). The default
+  `forceCodec=""` auto-selects G.722, then encodable AAC-LC, then G.711; all
+  PCM paths stream silence from the first frame to warm the camera. Explicit
+  `"AAC"` and `"OPUS"` remain **passthrough**: `FeedAU` forwards client-encoded AAC-LC
   access units (`rtpmpeg4audio` applies the RFC 3640 AU-headers from the
   track's fmtp) and `FeedOpus` forwards raw 20 ms Opus packets (RFC 7587, one
   packet per RTP frame, +960 per timestamp). The encoders number timestamps
@@ -661,8 +665,9 @@ see request query strings and the more verbose media-engine traces
   RTSP endpoint as the video, so the second URL is almost never needed.
   `Capabilities.Talk` is advertised when the config is explicit **or** the
   probe succeeded; the probe result also populates `Capabilities.TalkCodecs`
-  (e.g. `["aac","opus","g711"]` on a thingino track0 — Opus is passthrough,
-  see above). `App.backchannelURL(c)` resolves the effective URL
+  (e.g. `["aac","opus","g711"]` on a thingino track0, plus `"g722"` when
+  advertised — Opus is passthrough, AAC/G.722/G.711 can be server-encoded
+  from client PCM; see above). `App.backchannelURL(c)` resolves the effective URL
   (explicit config wins over probed source); the URL must reach the camera
   directly. Auth (validated **before**
   the upgrade, by `auth.VerifyToken`): the access token rides the
