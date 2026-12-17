@@ -5,7 +5,8 @@ Source for the UI embedded in the Go binary. Vite builds this directory into
 `../go/static/.gitkeep` is tracked so `//go:embed` always matches.
 
 The login (`src/Login.svelte`) and forced-password screen
-(`src/ForcePassword.svelte`) hosted by `src/AuthHost.svelte`, the app-shell
+(`src/ForcePassword.svelte`) hosted by `src/AuthHost.svelte`, the password
+field with reveal toggle (`src/PasswordInput.svelte`), the app-shell
 skeleton (`src/Shell.svelte`), the
 sidebar (`src/Sidebar.svelte`), the user menu (`src/UserMenu.svelte`), the
 Live/Playback tabs (`src/ViewTabs.svelte`), the theme button

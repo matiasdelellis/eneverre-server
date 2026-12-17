@@ -1,6 +1,6 @@
 <script>
-  import { onMount, tick } from "svelte";
   import { api } from "../js/api.js";
+  import PasswordInput from "./PasswordInput.svelte";
   import { t, getSupportedLangs, getLang, setLang, langName } from "../js/i18n.js";
   import {
     set, saveJson, loadJson, USER_KEY, TOKEN_KEY, REFRESH_KEY,
@@ -10,11 +10,6 @@
   let password = $state("");
   let error = $state("");
   let busy = $state(false);
-  let passwordEl = $state(null);
-
-  onMount(() => {
-    tick().then(() => passwordEl?.focus());
-  });
 
   async function submit(e) {
     e.preventDefault();
@@ -68,7 +63,7 @@
   </label>
   <label>
     <span>{t("login.password")}</span>
-    <input name="password" type="password" autocomplete="current-password" bind:value={password} bind:this={passwordEl} required />
+    <PasswordInput name="password" autocomplete="current-password" bind:value={password} focus required />
   </label>
   <button type="submit" disabled={busy} aria-busy={busy}>{t("login.signin")}</button>
   <p id="login-error" class="error" role="alert" hidden={!error}>{error}</p>

@@ -1,21 +1,15 @@
 <script>
-  import { onMount, tick } from "svelte";
   import { api } from "../js/api.js";
   import { t } from "../js/i18n.js";
   import { loadJson, saveJson, USER_KEY } from "../js/util/storage.js";
   import { appState } from "../js/state.svelte.js";
+  import PasswordInput from "./PasswordInput.svelte";
 
   let current = $state(appState.forceCurrentPassword || "");
   let newPw = $state("");
   let confirmPw = $state("");
   let error = $state("");
   let busy = $state(false);
-  let currentEl = $state(null);
-  let newPwEl = $state(null);
-
-  onMount(() => {
-    tick().then(() => (current ? newPwEl : currentEl)?.focus());
-  });
 
   async function submit(e) {
     e.preventDefault();
@@ -59,15 +53,15 @@
   <p class="muted">{t("force-pw.instruction")}</p>
   <label>
     <span>{t("force-pw.current_password")}</span>
-    <input name="current_password" type="password" autocomplete="current-password" bind:value={current} bind:this={currentEl} required />
+    <PasswordInput name="current_password" autocomplete="current-password" bind:value={current} focus={!current} required />
   </label>
   <label>
     <span>{t("force-pw.new_password")}</span>
-    <input name="new_password" type="password" autocomplete="new-password" bind:value={newPw} bind:this={newPwEl} required />
+    <PasswordInput name="new_password" autocomplete="new-password" bind:value={newPw} focus={!!current} required />
   </label>
   <label>
     <span>{t("force-pw.confirm_password")}</span>
-    <input name="confirm_password" type="password" autocomplete="new-password" bind:value={confirmPw} required />
+    <PasswordInput name="confirm_password" autocomplete="new-password" bind:value={confirmPw} required />
   </label>
   <button type="submit" disabled={busy} aria-busy={busy}>{t("force-pw.update")}</button>
   <p id="force-pw-error" class="error" role="alert" hidden={!error}>{error}</p>

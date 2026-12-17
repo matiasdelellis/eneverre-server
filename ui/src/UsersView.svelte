@@ -9,6 +9,7 @@
   import { setOverlay } from "../js/state.js";
   import { backLabel } from "../js/views/app-shell.js";
   import GlobalTopbarControls from "./GlobalTopbarControls.svelte";
+  import PasswordInput from "./PasswordInput.svelte";
   import {
     changeUserRole,
     runUserAction,
@@ -308,7 +309,7 @@
           <input name="username" autocomplete="username" required />
         </label>
         <label><span>{t("user-edit.password")}</span>
-          <input name="password" type="password" autocomplete="new-password" required />
+          <PasswordInput name="password" autocomplete="new-password" required />
         </label>
         <label><span>{t("user-edit.first_name")}</span>
           <input name="first_name" autocomplete="given-name" />
@@ -355,13 +356,13 @@
       <h2 id="my-password-title">{t("users.change_password")}</h2>
       <form id="my-pass-form" class="users-form" onsubmit={submitPassword}>
         <label><span>{t("users.current_password")}</span>
-          <input name="current_password" type="password" autocomplete="current-password" required />
+          <PasswordInput name="current_password" autocomplete="current-password" required />
         </label>
         <label><span>{t("users.new_password")}</span>
-          <input name="new_password" type="password" autocomplete="new-password" required />
+          <PasswordInput name="new_password" autocomplete="new-password" required />
         </label>
         <label><span>{t("users.confirm_password")}</span>
-          <input name="confirm_password" type="password" autocomplete="new-password" required />
+          <PasswordInput name="confirm_password" autocomplete="new-password" required />
         </label>
         {#if pwError}<p id="my-pass-status" class="error" role="alert">{pwError}</p>{/if}
         <div class="user-edit-actions">

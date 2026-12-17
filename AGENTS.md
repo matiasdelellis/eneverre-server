@@ -155,8 +155,8 @@ All code lives under `go/` (module `eneverre`).
   `ui/js/i18n.js`/`i18n.svelte.js` + `ui/js/i18n/{en,es}.js` (string
   catalogs; the UI ships English and Spanish), `ui/js/util/*` (dom, format,
   storage, focus-trap, talk-client),
-  `ui/js/ui/*` (theme, password reveal, dialog, toast, help,
-  cam-status, **icons** — see below; the user menu lives in
+  `ui/js/ui/*` (theme, dialog, toast, help,
+  cam-status, **icons** — see below; password reveal is `PasswordInput.svelte`; the user menu lives in
   `src/UserMenu.svelte` with a small store bridge in `ui/js/ui/user-menu.js`)
   and `ui/js/views/*` — one module
   per screen: login, force-password, device-auth, app-shell, sidebar, wall,
