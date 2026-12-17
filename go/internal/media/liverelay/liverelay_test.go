@@ -1,8 +1,11 @@
 package liverelay
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/bluenviron/gortsplib/v5"
+	"github.com/bluenviron/gortsplib/v5/pkg/base"
 	"github.com/bluenviron/gortsplib/v5/pkg/description"
 	"github.com/bluenviron/gortsplib/v5/pkg/format"
 )
@@ -35,5 +38,44 @@ func TestPromoteH264PacketizationMode(t *testing.T) {
 	}
 	if videoMedia.Formats[0] != mode0 {
 		t.Fatal("H264 format pointer was replaced instead of mutated in place")
+	}
+}
+
+// An authorized PLAY must fire OnReaderPlay with the camera id (never the
+// signed token), while a bad token or unknown stream must not.
+func TestOnPlayRequestsKeyframe(t *testing.T) {
+	r := &Relay{
+		Authorize: func(p string) (string, bool) {
+			cam, tok, ok := strings.Cut(normalize(p), "/")
+			if !ok || tok != "valid" {
+				return "", false
+			}
+			return cam, true
+		},
+		streams: map[string]*gortsplib.ServerStream{
+			"jardin": {},
+		},
+	}
+	var played []string
+	r.OnReaderPlay = func(path string) { played = append(played, path) }
+
+	res, err := r.OnPlay(&gortsplib.ServerHandlerOnPlayCtx{Path: "/jardin/valid"})
+	if err != nil || res.StatusCode != base.StatusOK {
+		t.Fatalf("authorized PLAY = %v, %v; want 200 OK", res, err)
+	}
+	if len(played) != 1 || played[0] != "jardin" {
+		t.Fatalf("OnReaderPlay calls = %q, want [jardin]", played)
+	}
+
+	res, _ = r.OnPlay(&gortsplib.ServerHandlerOnPlayCtx{Path: "/jardin/wrong"})
+	if res.StatusCode != base.StatusUnauthorized {
+		t.Fatalf("unauthorized PLAY status = %d, want 401", res.StatusCode)
+	}
+	res, _ = r.OnPlay(&gortsplib.ServerHandlerOnPlayCtx{Path: "/otro/valid"})
+	if res.StatusCode != base.StatusNotFound {
+		t.Fatalf("unknown stream PLAY status = %d, want 404", res.StatusCode)
+	}
+	if len(played) != 1 {
+		t.Fatalf("failed PLAY calls OnReaderPlay: %q", played)
 	}
 }

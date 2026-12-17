@@ -142,10 +142,11 @@ what happened), so it is kept, and the outage never becomes a stretched sample:
 - **Keyframe requests.** To recover from packet loss or an empty live GOP, the
   recorder sends RTCP PLI + FIR to the camera over the active video session
   (`Recorder.RequestKeyframe`). It triggers on reported RTP loss, when a new
-  MSE viewer joins without a buffered GOP, when the live GOP buffer overflows
-  waiting for a keyframe, and when no keyframe arrives ~1s after PLAY. Requests
-  are rate-limited to one per second. Cameras that ignore RTCP (such as current
-  prudynt firmware) simply keep their normal GOP.
+  MSE viewer joins without a buffered GOP, when an RTSP relay reader sends
+  `PLAY` (Android clients), when the live GOP buffer overflows waiting for a
+  keyframe, and when no keyframe arrives ~1s after PLAY. Requests are rate-limited
+  to one per second. Cameras that ignore RTCP (such as current prudynt firmware)
+  simply keep their normal GOP.
 - A stream clock that drifts more than 5s from wall-clock ends the segment and
   resyncs on the next keyframe.
 - **Decode timestamps.** The H264/H265 DTS extractor (mediacommon, shared with

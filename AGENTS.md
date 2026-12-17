@@ -382,7 +382,8 @@ All code lives under `go/` (module `eneverre`).
     over RTSP on `[media] rtsp_address` (default `:8554`). The reader URL is
     `rtsp://host:port/<camera-id>/<exp>.<sig>`; `Relay.Authorize` validates
     the HMAC path token on DESCRIBE/SETUP and maps it to the camera id. No
-    re-encode — same codec, sub-second latency.
+    re-encode — same codec, sub-second latency. `OnReaderPlay` fires on an
+    authorized reader's PLAY and asks the recorder for a fresh keyframe.
   - `live` — chunked-HTTP fMP4 broadcaster: reads the recorder's RTP,
     remuxes to CMAF fMP4 on the fly, and serves
     `…/live/info` (codec string) and `…/live/stream` (init + parts) for

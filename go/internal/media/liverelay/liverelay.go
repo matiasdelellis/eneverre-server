@@ -39,7 +39,12 @@ type Relay struct {
 	// username (the relay uses path tokens, not RTSP credentials) and the
 	// camera id only — never the token.
 	OnAuthFailure func(ip, user, path string)
-	Logf          func(string, ...any)
+	// OnReaderPlay, when set, is called with the camera id whenever an
+	// authorized reader sends PLAY. The engine uses it to ask the camera for a
+	// fresh keyframe (RTCP PLI/FIR) so the new reader starts decoding without
+	// waiting for the camera's next scheduled GOP boundary.
+	OnReaderPlay func(path string)
+	Logf         func(string, ...any)
 
 	srv     *gortsplib.Server
 	mu      sync.RWMutex
@@ -251,6 +256,16 @@ func (r *Relay) OnSetup(ctx *gortsplib.ServerHandlerOnSetupCtx) (
 }
 
 // OnPlay implements the handler.
-func (r *Relay) OnPlay(_ *gortsplib.ServerHandlerOnPlayCtx) (*base.Response, error) {
+func (r *Relay) OnPlay(ctx *gortsplib.ServerHandlerOnPlayCtx) (*base.Response, error) {
+	streamPath, ok := r.authorize(ctx.Conn, ctx.Path)
+	if !ok {
+		return &base.Response{StatusCode: base.StatusUnauthorized}, liberrors.ErrServerAuth{}
+	}
+	if r.stream(streamPath) == nil {
+		return &base.Response{StatusCode: base.StatusNotFound}, nil
+	}
+	if r.OnReaderPlay != nil {
+		r.OnReaderPlay(streamPath)
+	}
 	return &base.Response{StatusCode: base.StatusOK}, nil
 }

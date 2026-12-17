@@ -441,7 +441,29 @@ func New(opts Options) (*Engine, error) {
 		e.idxDone = make(chan struct{})
 		go e.runIndexer()
 	}
+	if relay != nil {
+		// A new RTSP reader (Android) joins mid-GOP; ask the camera for an IDR
+		// instead of waiting for its next scheduled keyframe.
+		relay.OnReaderPlay = e.requestKeyframe
+	}
 	return e, nil
+}
+
+// requestKeyframe finds the living recorder for a camera id and asks its
+// camera for a fresh keyframe. Rate-limited inside Recorder.RequestKeyframe.
+func (e *Engine) requestKeyframe(id string) {
+	e.mu.Lock()
+	var rec *recorder.Recorder
+	for _, r := range e.recorders {
+		if r.PathName == id {
+			rec = r
+			break
+		}
+	}
+	e.mu.Unlock()
+	if rec != nil {
+		rec.RequestKeyframe()
+	}
 }
 
 // backfillVideo measures the video extent of segments indexed before it was
