@@ -11,10 +11,8 @@ import { schedulesState } from "./schedules.svelte.js";
 // Display order Monday-first; matches the weekday keys the API uses.
 export const DAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
-let onClosed = null; // called after close when something changed (refresh dropdown)
+let onClosed = null; // called after close when something changed
 let dirty = false;
-
-const el = (id) => document.getElementById(id);
 
 function setListStatus(msg, kind) {
   schedulesState.listStatus = msg || "";
@@ -51,27 +49,6 @@ export function closeSchedules() {
   const changed = dirty;
   onClosed = null;
   if (changed && cb) cb();
-}
-
-// populateScheduleSelect fills a <select> with the "Always" option plus one
-// option per schedule, and selects selectedId (falling back to "Always" when it
-// no longer exists). Used by the camera wizard.
-export async function populateScheduleSelect(selectEl, selectedId) {
-  if (!selectEl) return;
-  let list = [];
-  try { list = await fetchSchedules(); } catch { list = []; }
-  selectEl.innerHTML = "";
-  const always = document.createElement("option");
-  always.value = "";
-  always.textContent = t("wizard.schedule_always");
-  selectEl.appendChild(always);
-  for (const s of list) {
-    const o = document.createElement("option");
-    o.value = s.id;
-    o.textContent = s.name || s.id;
-    selectEl.appendChild(o);
-  }
-  selectEl.value = selectedId || "";
 }
 
 export function showList() {

@@ -18,7 +18,7 @@ import PtzOverlay from "./PtzOverlay.svelte";
 const authTarget = document.getElementById("auth-root");
 if (authTarget) mount(AuthHost, { target: authTarget });
 
-const shellTarget = document.getElementById("app-svelte");
+const shellTarget = document.getElementById("app");
 if (shellTarget) mount(Shell, { target: shellTarget });
 
 const overlayTarget = document.getElementById("overlay-root");

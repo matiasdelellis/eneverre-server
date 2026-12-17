@@ -801,8 +801,7 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   `cameras.js`. `DeviceAuthView.svelte`
   renders `deviceAuthState`; `device-auth.js` keeps the countdown/API
   lifecycle (visibility via `deviceAuthState.visible`). `SchedulesModal.svelte` renders `schedulesState` (including its
-  modal open state); `schedules.js` keeps the list/API/dialog lifecycle and
-  `populateScheduleSelect`.
+  modal open state); `schedules.js` keeps the list/API/dialog lifecycle.
   `HelpOverlay.svelte` renders `helpState`; `help.js` keeps the shortcut keys
   and fullscreen action. `StatusView.svelte` renders the server-status topbar
   and body (back/refresh wired directly to `status.js`); `StatusBody.svelte`

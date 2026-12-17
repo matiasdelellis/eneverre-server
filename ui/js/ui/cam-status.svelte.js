@@ -1,5 +1,5 @@
-// Per-camera connection state for Svelte consumers (the sidebar dot). The
-// vanilla setCamStatus() bridge updates this and the existing wall DOM dots.
+// Per-camera connection state for Svelte consumers (sidebar thumbnail dots and
+// wall tiles). setCamStatus() in cam-status.js updates this store.
 export const camStatuses = $state({});
 
 export function setCamStatusState(camId, status) {
