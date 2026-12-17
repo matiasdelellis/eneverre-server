@@ -20,10 +20,15 @@ const RECONNECT_MAX_MS = 30000; // cap for the exponential reconnect backoff
 // attachMse wires `video` to the camera's live MSE stream, reconnecting on
 // drops. Returns a handle { destroy() } (or null if MSE is unsupported).
 export function attachMse(cam, video) {
-  if (typeof MediaSource === "undefined") {
+  const MSE = window.ManagedMediaSource || window.MediaSource;
+  if (!MSE) {
     video.replaceWith(makeMsg(t("mse.unsupported")));
     return null;
   }
+  const managedMse = typeof window.ManagedMediaSource !== "undefined";
+  // WebKit (Safari) stutters when playbackRate changes; prefer a seek there.
+  const ua = window.navigator.userAgent || "";
+  const webkit = /AppleWebKit/.test(ua) && !/(Chrome|Chromium|Edg|OPR)\//.test(ua);
 
   const infoUrl = `/api/camera/${encodeURIComponent(cam.id)}/live/info`;
   const streamUrl = `/api/camera/${encodeURIComponent(cam.id)}/live/stream`;
@@ -43,9 +48,13 @@ export function attachMse(cam, video) {
     bufferingEl = ensureTileBuffering(tile);
     return bufferingEl;
   };
+  // Removes the loading/connection-lost overlay. It deliberately does NOT
+  // reset reconnectCount: connect() calls this at the start of every attempt,
+  // so resetting here made the exponential backoff dead (always 1.5s) and made
+  // the "offline + Retry" state unreachable. The counter resets on a successful
+  // `playing` event, or explicitly from retryNow/resume.
   const removeOverlay = () => {
     if (bufferingEl) { bufferingEl.remove(); bufferingEl = null; }
-    reconnectCount = 0;
   };
 
   const clearConn = () => {
@@ -60,7 +69,13 @@ export function attachMse(cam, video) {
     if (retry) { clearTimeout(retry); retry = null; }
     clearConn();
     removeOverlay();
-    try { video.pause(); video.playbackRate = 1.0; video.removeAttribute("src"); video.load(); } catch {}
+    try {
+      video.pause();
+      video.playbackRate = 1.0;
+      video.removeAttribute("src");
+      video.srcObject = null;
+      video.load();
+    } catch {}
   };
 
   // Reset the backoff and reconnect immediately (from the Retry button).
@@ -92,6 +107,9 @@ export function attachMse(cam, video) {
   const scheduleReconnect = () => {
     if (destroyed || paused) return;
     clearConn();
+    // An error and the stream-end path can both fire for one drop; keep a
+    // single pending retry so the backoff schedule stays deterministic.
+    if (retry) { clearTimeout(retry); retry = null; }
     reconnectCount++;
     const el = ensureOverlay();
     if (reconnectCount > 3) {
@@ -162,7 +180,7 @@ export function attachMse(cam, video) {
       scheduleReconnect(); // camera reconnecting
       return;
     }
-    if (!MediaSource.isTypeSupported(info.mime)) {
+    if (!MSE.isTypeSupported(info.mime)) {
       // The stream is advertised with its real codec string, but THIS browser
       // can't decode it in MediaSource. For H265/HEVC that is browser/hardware
       // dependent (Safari yes; Firefox/Chrome only with a system HEVC decoder),
@@ -177,9 +195,18 @@ export function attachMse(cam, video) {
       return;
     }
 
-    const ms = new MediaSource();
-    objectUrl = URL.createObjectURL(ms);
-    video.src = objectUrl;
+    let ms;
+    if (managedMse) {
+      ms = new window.ManagedMediaSource();
+      video.disableRemotePlayback = true;
+      video.srcObject = ms;
+      video.removeAttribute("src");
+    } else {
+      ms = new window.MediaSource();
+      objectUrl = URL.createObjectURL(ms);
+      video.src = objectUrl;
+      video.srcObject = null;
+    }
     try {
       await new Promise((res, rej) => {
         ms.addEventListener("sourceopen", res, { once: true });
@@ -189,15 +216,27 @@ export function attachMse(cam, video) {
     if (destroyed) return;
 
     let sb;
-    try { sb = ms.addSourceBuffer(info.mime); }
-    catch { scheduleReconnect(); return; }
+    try {
+      sb = ms.addSourceBuffer(info.mime);
+      // In segments mode, MSE uses timestamps from the fMP4 fragments.
+      sb.mode = "segments";
+    } catch { scheduleReconnect(); return; }
+    // Safari's native controls show a live label for an unbounded stream.
+    if (webkit) { try { ms.duration = Infinity; } catch {} }
 
+    // Keep incoming fragments in arrival order while an append or removal is
+    // pending, but bound the queue so a slow/stalled SourceBuffer can't grow
+    // memory without limit: drop the connection and reconnect instead.
+    const MAX_PENDING_BYTES = 8 * 1024 * 1024;
     const queue = [];
+    let queueBytes = 0;
     let started = false;
+    const active = () => !signal.aborted && !destroyed;
     const pump = () => {
-      if (!sb || sb.updating || !queue.length) return;
+      if (!active() || ms.readyState !== "open" || !sb || sb.updating || !queue.length) return;
       try {
         sb.appendBuffer(queue[0]);
+        queueBytes -= queue[0].byteLength;
         queue.shift();
       } catch (err) {
         // A full SourceBuffer: evict played history down to a short tail and
@@ -217,8 +256,22 @@ export function attachMse(cam, video) {
         scheduleReconnect();
       }
     };
+    // Asynchronous parser errors also require a fresh MSE session.
+    sb.addEventListener("error", () => {
+      if (active()) scheduleReconnect();
+    });
     sb.addEventListener("updateend", () => {
+      // A pending updateend can fire after the MediaSource was detached
+      // (reconnect/pause/destroy); touching its SourceBuffer then throws
+      // InvalidStateError on Safari. Also ignore stale errors from a dead
+      // connection so they can't schedule a second reconnect.
+      if (!active() || ms.readyState !== "open" || !ms.sourceBuffers.length) return;
       if (!sb.updating && video.buffered.length) {
+        try {
+          if (typeof ms.setLiveSeekableRange === "function") {
+            ms.setLiveSeekableRange(video.buffered.start(0), video.buffered.end(video.buffered.length - 1));
+          }
+        } catch {}
         // Trim already-played history in small slices kept behind the play head.
         // The old approach let the buffer grow to 30s then removed ~15s at once:
         // a large remove (and nearing the SourceBuffer's size cap) briefly
@@ -269,6 +322,7 @@ export function attachMse(cam, video) {
     }, { signal });
     video.addEventListener("playing", () => {
       if (waitingTimer) { clearTimeout(waitingTimer); waitingTimer = null; }
+      reconnectCount = 0; // healthy stream: the next drop starts a fresh backoff
       removeOverlay();
       setCamStatus(cam.id, "online");
     }, { signal });
@@ -278,8 +332,16 @@ export function attachMse(cam, video) {
 
     timer = setInterval(() => {
       if (!started || !video.buffered.length) return;
-      const behind = video.buffered.end(video.buffered.length - 1) - video.currentTime;
-      if (behind > 5) { video.currentTime = video.buffered.end(video.buffered.length - 1) - TARGET; video.playbackRate = 1.0; }
+      const end = video.buffered.end(video.buffered.length - 1);
+      const behind = end - video.currentTime;
+      if (webkit) {
+        // WebKit may stutter if playbackRate changes. Seek only when far behind.
+        if (behind > 5) {
+          video.currentTime = Math.max(video.buffered.start(video.buffered.length - 1), end - TARGET);
+        }
+        return;
+      }
+      if (behind > 5) { video.currentTime = end - TARGET; video.playbackRate = 1.0; }
       else if (behind > TARGET + 0.8) video.playbackRate = 1.08;
       else video.playbackRate = 1.0;
     }, 1000);
@@ -294,7 +356,16 @@ export function attachMse(cam, video) {
       while (true) {
         const { done, value } = await reader.read();
         if (done || destroyed) break;
+        if (!value || !value.byteLength) continue;
+        // Always accept one oversized fragment when nothing is queued so a
+        // single large chunk can't trigger a reconnect loop; bound only the
+        // backlog waiting behind an in-flight append/remove.
+        if (queue.length && queueBytes + value.byteLength > MAX_PENDING_BYTES) {
+          scheduleReconnect();
+          return;
+        }
         queue.push(value);
+        queueBytes += value.byteLength;
         pump();
       }
     } catch {

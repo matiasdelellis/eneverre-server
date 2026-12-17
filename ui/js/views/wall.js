@@ -462,7 +462,7 @@ export function destroyWall() {
     try { h.destroy(); } catch {}
     const tile = $(`#wall .wall-tile[data-id="${CSS.escape(id)}"]`);
     const v = tile && tile.querySelector("video");
-    if (v) { v.pause(); v.removeAttribute("src"); v.load(); }
+    if (v) { v.pause(); v.removeAttribute("src"); v.srcObject = null; v.load(); }
     if (tile) { revokeTileBlob(tile); revokeTilePoster(tile); }
   }
   for (const tile of $$("#wall .wall-tile")) {
@@ -510,7 +510,7 @@ async function applyPlayback(filtered) {
   // the caller itself because teardown ran between the capture and the
   // comparison, so applyPlayback always returned early after the first
   // call and the wall was never populated.
-  const { claimPlaybackLoad, teardownPlaybackTimeline, buildPlaybackTimeline, setTilePlaybackLoading, startVodPlayback, getLoadGen } = await import("./playback.js");
+  const { claimPlaybackLoad, teardownPlaybackTimeline, buildPlaybackTimeline, setTilePlaybackLoading, showVodNoRecording, startVodPlayback, getLoadGen } = await import("./playback.js");
   const myLoadGen = claimPlaybackLoad();
   teardownPlaybackTimeline();
   const tl = await buildPlaybackTimeline(filtered);
@@ -537,11 +537,16 @@ async function applyPlayback(filtered) {
     // have a working /thumbnail endpoint; others get their poster from the live
     // frame grabber, so skip the guaranteed-failing round-trip.
     if (cam.capabilities?.thumbnail) tryLoadThumbnail(tile, cam.id);
+    // Playback owns every tile, even the ones with no recording at the initial
+    // cursor: leaving those on live attached an MSE handle that later fought
+    // the VOD <video> (its latency loop and error handler hijacked the HLS
+    // element). A no-data tile gets the empty-archive overlay and is upgraded
+    // to VOD by setTileGapState() if the cursor later reaches a recording.
+    setTilePlaybackLoading(tile);
     if (hasRecording(cam)) {
-      setTilePlaybackLoading(tile);
       camsWithData.push(cam);
     } else {
-      setTileMode(tile, cam, "live");
+      showVodNoRecording(tile);
     }
   }
   if (camsWithData.length) {

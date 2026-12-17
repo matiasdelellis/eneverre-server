@@ -25,6 +25,10 @@ let pbLive = false;    // latch so the live callback acts once per not-live -> l
 
 const PB_REFRESH_INTERVAL_MS = 15 * 1000;   // present-edge poll cadence
 const PB_PAGE_MS = 24 * 3600 * 1000;        // older chunk loaded per back-scroll step
+// How long a tile that HLS reported as empty stays parked before the cursor
+// tick may retry it. Guards against a timeline/playlist disagreement turning
+// into a 250ms restart loop; a user scrub resets the timer explicitly.
+const VOD_NO_DATA_RETRY_MS = 5 * 1000;
 
 let pbRefreshTimer = null;   // present-edge poll (setInterval id)
 let pbRefreshing = false;    // reentrancy guard for a slow poll
@@ -378,6 +382,7 @@ export async function loadPlaybackBlob(camId, start, duration, opts = {}) {
 export function setTilePlaybackLoading(tile) {
   const media = tile.querySelector(".wall-media") || tile;
   stopTileLive(tile.dataset.id);
+  tile._vodNoDataAt = 0; // a new scrub may retry immediately
   hideTileBuffering(tile);
   let video = media.querySelector("video");
   if (video) {
@@ -1072,7 +1077,7 @@ export function frameStep(deltaSec) {
 // showVodNoRecording replaces the video with the terminal "no
 // recording" message (the playlist itself had no segments for the
 // requested range, so hls.js never gets a source).
-function showVodNoRecording(tile) {
+export function showVodNoRecording(tile) {
   for (const o of tile.querySelectorAll(".wall-gap-overlay")) o.remove();
   const media = tile.querySelector(".wall-media") || tile;
   const v = media.querySelector("video");
@@ -1080,6 +1085,10 @@ function showVodNoRecording(tile) {
   msg.className = "wall-no-recording wall-status";
   msg.innerHTML = `<div class='wall-no-recording-icon'>${icon("signal-off")}</div><div>${t("no_recording")}</div>`;
   if (v) v.replaceWith(msg); else media.replaceChildren(msg);
+  // The loading placeholder (if any) was just detached with the rest of the
+  // media slot; drop the stale reference so a later startVodPlayback() does
+  // not try to replace a node that is no longer in the DOM.
+  tile._loadingPlaceholder = null;
   tile.dataset.mode = "playback-no-data";
 }
 
@@ -1094,6 +1103,7 @@ function showVodError(tile, retry) {
   const msg = document.createElement("div");
   msg.className = "wall-no-recording wall-status wall-vod-error";
   msg.innerHTML = `<div class='wall-no-recording-icon'>${icon("alert-triangle")}</div><div>${t("playback.load_failed")}</div>`;
+  tile._loadingPlaceholder = null;
   const btn = document.createElement("button");
   btn.className = "wall-retry-btn";
   btn.type = "button";
@@ -1129,6 +1139,9 @@ function attachVodHls(tile, cam, video, startMsec) {
     vodInstances.delete(cam.id);
     const code = data.response?.code;
     if (code === 404 || code === 204) {
+      // Throttle the timeline-says-recorded / playlist-says-empty mismatch so
+      // a cursor sitting on that record doesn't retry HLS every 250ms.
+      tile._vodNoDataAt = Date.now();
       showVodNoRecording(tile);
       return;
     }
@@ -1146,6 +1159,7 @@ function attachVodHls(tile, cam, video, startMsec) {
 // it) and reattaches HLS at startMsec — the Retry path for showVodError.
 function restartTileVod(tile, cam, startMsec) {
   for (const o of tile.querySelectorAll(".wall-no-recording")) o.remove();
+  tile._loadingPlaceholder = null;
   const media = tile.querySelector(".wall-media") || tile;
   let video = media.querySelector("video");
   if (!video) {
@@ -1176,6 +1190,9 @@ function setTileGapState(tile, cam, inGap, cursorMsec) {
   if (inGap) {
     if (mode !== "playback-gap" && mode !== "playback-no-data") {
       tile.dataset.mode = "playback-gap";
+      // Belt and suspenders: a tile that still held a live MSE handle would
+      // otherwise keep reading/writing the <video> under the overlay.
+      stopTileLive(cam.id);
       const v = tile.querySelector("video");
       if (v) { try { v.pause(); } catch {} }
       showTileGapOverlay(tile);
@@ -1185,6 +1202,13 @@ function setTileGapState(tile, cam, inGap, cursorMsec) {
       tile.dataset.mode = "playback";
       hideTileGapOverlay(tile);
       reinitTileVideo(tile, cam, cursorMsec);
+    } else if (mode === "playback-no-data") {
+      // The cursor reached a span the timeline says is recorded. If the tile
+      // was parked by an HLS 404, retry at most once per throttle window; a
+      // tile that simply started the session with no recording retries at once.
+      if (tile._vodNoDataAt && Date.now() - tile._vodNoDataAt < VOD_NO_DATA_RETRY_MS) return;
+      tile._vodNoDataAt = 0;
+      restartTileVod(tile, cam, cursorMsec);
     }
   }
 }
@@ -1318,7 +1342,7 @@ function startVodCursor() {
     for (let i = 0; i < pbCams.length; i++) {
       const cam = pbCams[i];
       const tile = tileOf(cam.id);
-      if (!tile || tile.dataset.mode === "playback-no-data") continue;
+      if (!tile) continue;
       const records = pbTimeline.getBackgroundRecords(i);
       if (!records) continue;
       const inGap = findRecordAt(records, cursorMsec) === null;
