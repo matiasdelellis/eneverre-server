@@ -38,10 +38,11 @@ type Capabilities struct {
 	// future ONVIF backend would advertise the same flag.
 	Settings bool `json:"settings"`
 	// TalkCodecs lists the push-to-talk codecs the camera accepts, discovered by
-	// probing its backchannel SDP at startup: "aac" (MPEG4-GENERIC, wideband) and
-	// "g711" (PCMA/PCMU, telephony). Empty when Talk is false or the probe has not
-	// completed / the camera was unreachable — in which case clients should assume
-	// G.711. Omitted from JSON when empty.
+	// probing its backchannel SDP at startup: "aac" (MPEG4-GENERIC), "g722"
+	// (wideband G.722) and "g711" (PCMA/PCMU, telephony). Empty when Talk is
+	// false or the probe has not completed / the camera was unreachable — in
+	// which case the server still auto-selects a PCM-encodable codec at dial.
+	// Omitted from JSON when empty.
 	TalkCodecs []string `json:"talk_codecs,omitempty"`
 }
 

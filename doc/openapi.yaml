@@ -581,7 +581,7 @@ paths:
                         type: array
                         items:
                           type: string
-                          enum: [aac, g711]
+                          enum: [aac, g722, g711]
                         description: Talk codecs (present when supported is true).
                   error:
                     type: string
@@ -2563,13 +2563,15 @@ components:
           type: array
           items:
             type: string
-            enum: [aac, g711, opus]
+            enum: [aac, g722, g711, opus]
           description: >-
             Push-to-talk codecs the camera accepts, discovered by probing its
-            backchannel SDP at startup. Clients send AAC when `aac` is listed,
-            raw Opus packets (RFC 7587) when `opus` is listed, otherwise G.711.
+            backchannel SDP at startup. Clients sending PCM (no `codec`) get
+            server-side G.722, AAC-LC or G.711 encoding automatically; `aac`
+            may be sent as raw AAC-LC AUs for passthrough, `opus` as raw Opus
+            packets (RFC 7587), and `g722`/`g711` pin the PCM-encoded path.
             Absent/empty when talk is false or the camera was unreachable at
-            probe time (assume G.711).
+            probe time (the server auto-selects at dial).
 
     PTZMetadata:
       type: object
