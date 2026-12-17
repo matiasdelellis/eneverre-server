@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -66,6 +67,13 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if passwordTooLong(w, req.Password) {
+		return
+	}
+	// Usernames are created through cleanUsername (max 64, no whitespace), so
+	// a longer one cannot exist. Reject it before it becomes a throttle key or
+	// a log field; the generic 401 leaks nothing and costs no PBKDF2 pass.
+	if len(req.Username) > maxUsernameLen {
+		httpError(w, http.StatusUnauthorized, "Invalid credentials")
 		return
 	}
 	// Throttle check before the DB hit and (crucially) before any PBKDF2 pass.
@@ -148,6 +156,9 @@ func (a *App) cleanupExpiredTokens() {
 			"OR (refresh_token IS NULL AND expires_at < ?)",
 		cut, cut,
 	)
+	// Drop history whose session row is gone; keep it for as long as the
+	// session lives so replay detection spans the whole refresh chain.
+	_, _ = a.db.Exec("DELETE FROM refresh_used WHERE session_id NOT IN (SELECT id FROM tokens)")
 }
 
 type refreshRequest struct {
@@ -182,12 +193,14 @@ func (a *App) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	newRefresh := auth.TokenURLSafe(32)
 	expiresAt := now + a.accessTTL
 	newRefreshExpiresAt := now + a.refreshTTL
-	// Rotate in a single conditional UPDATE rather than SELECT-then-UPDATE: the
-	// old refresh token is consumed atomically, so two concurrent requests with
-	// the same token can't both mint a new pair — the first flips refresh_token,
-	// the second's WHERE no longer matches (RowsAffected 0). The consumed token
-	// is kept in refresh_prev for reuse detection. (NULL/0 refresh_expires_at
-	// means "never expires", matching the old semantics.)
+	// Rotate in a conditional UPDATE: the old refresh token is consumed
+	// atomically, so two concurrent requests with the same token can't both
+	// mint a new pair — the first flips refresh_token, the second's WHERE no
+	// longer matches (RowsAffected 0). A trigger on refresh_prev records every
+	// consumed token in refresh_used in that same statement, so a replay after
+	// more than one rotation (when refresh_prev already names a newer token) is
+	// still recognized as theft. (NULL/0 refresh_expires_at means "never
+	// expires", matching the old semantics.)
 	res, err := a.db.Exec(
 		"UPDATE tokens SET token = ?, expires_at = ?, refresh_prev = ?, refresh_prev_used_at = ?, "+
 			"refresh_token = ?, refresh_expires_at = ? "+
@@ -198,52 +211,97 @@ func (a *App) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusInternalServerError, "Could not refresh session")
 		return
 	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		// Nothing rotated: the token is unknown, expired, or was already
-		// consumed. If it matches a recent refresh_prev it is a replay; inside
-		// the retry grace hand back the pair that rotation minted (the row
-		// still holds it, since refresh_prev only names the token consumed by
-		// the latest rotation), outside revoke the session so a stolen token
-		// cannot keep the attacker logged in.
-		var id int64
-		var username sql.NullString
-		var usedAt sql.NullInt64
-		var curToken, curRefresh sql.NullString
-		var curExpires, curRefreshExpires sql.NullInt64
-		err := a.db.QueryRow(
-			"SELECT id, username, refresh_prev_used_at, token, expires_at, refresh_token, refresh_expires_at "+
-				"FROM tokens WHERE refresh_prev = ?",
-			req.RefreshToken,
-		).Scan(&id, &username, &usedAt, &curToken, &curExpires, &curRefresh, &curRefreshExpires)
-		switch {
-		case err == nil:
-			replayedLate := !usedAt.Valid || now-usedAt.Int64 > int64(refreshReuseGrace.Seconds())
-			if replayedLate {
-				_, _ = a.db.Exec("DELETE FROM tokens WHERE id = ?", id)
-				a.secLog.event(secLogIP(a.proxyTrust.clientIP(r), r),
-					"authentication_failure", username.String, r.URL.Path, "refresh_token_reuse")
-				httpError(w, http.StatusUnauthorized, "Invalid refresh token")
+	if n, _ := res.RowsAffected(); n == 1 {
+		a.writeRefreshResponse(w, newToken, expiresAt, newRefresh, newRefreshExpiresAt)
+		return
+	}
+	// Nothing rotated: the token is unknown, expired, or was already
+	// consumed. If it matches a recent refresh_prev it is a replay; inside
+	// the retry grace hand back the pair that rotation minted (the row
+	// still holds it, since refresh_prev only names the token consumed by
+	// the latest rotation), outside revoke the session so a stolen token
+	// cannot keep the attacker logged in.
+	var id int64
+	var username sql.NullString
+	var usedAt sql.NullInt64
+	var curToken, curRefresh sql.NullString
+	var curExpires, curRefreshExpires sql.NullInt64
+	err = a.db.QueryRow(
+		"SELECT id, username, refresh_prev_used_at, token, expires_at, refresh_token, refresh_expires_at "+
+			"FROM tokens WHERE refresh_prev = ?",
+		req.RefreshToken,
+	).Scan(&id, &username, &usedAt, &curToken, &curExpires, &curRefresh, &curRefreshExpires)
+	switch {
+	case err == nil:
+		replayedLate := !usedAt.Valid || now-usedAt.Int64 > int64(refreshReuseGrace.Seconds())
+		if replayedLate {
+			if err := a.revokeSession(id); err != nil {
+				slog.Error("refresh reuse revocation failed", "session", id, "err", err)
+				httpError(w, http.StatusInternalServerError, "Could not refresh session")
 				return
 			}
-			if !curToken.Valid || !curRefresh.Valid {
-				httpError(w, http.StatusUnauthorized, "Invalid refresh token")
-				return
-			}
-			a.writeRefreshResponse(w, curToken.String, curExpires.Int64, curRefresh.String, curRefreshExpires.Int64)
+			a.secLog.event(secLogIP(a.proxyTrust.clientIP(r), r),
+				"authentication_failure", username.String, r.URL.Path, "refresh_token_reuse")
+			httpError(w, http.StatusUnauthorized, "Invalid refresh token")
 			return
-		case err != sql.ErrNoRows:
+		}
+		if !curToken.Valid || !curRefresh.Valid {
+			httpError(w, http.StatusUnauthorized, "Invalid refresh token")
+			return
+		}
+		a.writeRefreshResponse(w, curToken.String, curExpires.Int64, curRefresh.String, curRefreshExpires.Int64)
+		return
+	case err != sql.ErrNoRows:
+		httpError(w, http.StatusInternalServerError, "Could not refresh session")
+		return
+	}
+	// A consumed token that is no longer refresh_prev but is in the session's
+	// history is a replay after one or more later rotations: theft. Revoke the
+	// whole family (the row and every consumed token), so an attacker who kept
+	// rotating cannot remain logged in while the victim is locked out.
+	var sessionID int64
+	err = a.db.QueryRow("SELECT session_id FROM refresh_used WHERE token = ?", req.RefreshToken).Scan(&sessionID)
+	switch {
+	case err == nil:
+		var owner sql.NullString
+		_ = a.db.QueryRow("SELECT username FROM tokens WHERE id = ?", sessionID).Scan(&owner)
+		if err := a.revokeSession(sessionID); err != nil {
+			slog.Error("refresh reuse revocation failed", "session", sessionID, "err", err)
 			httpError(w, http.StatusInternalServerError, "Could not refresh session")
 			return
 		}
-		// Opportunistically prune a row that was simply expired.
-		_, _ = a.db.Exec(
-			"DELETE FROM tokens WHERE refresh_token = ? AND refresh_expires_at > 0 AND refresh_expires_at < ?",
-			req.RefreshToken, now,
-		)
+		a.secLog.event(secLogIP(a.proxyTrust.clientIP(r), r),
+			"authentication_failure", owner.String, r.URL.Path, "refresh_token_reuse")
 		httpError(w, http.StatusUnauthorized, "Invalid refresh token")
 		return
+	case err != sql.ErrNoRows:
+		httpError(w, http.StatusInternalServerError, "Could not refresh session")
+		return
 	}
-	a.writeRefreshResponse(w, newToken, expiresAt, newRefresh, newRefreshExpiresAt)
+	// Opportunistically prune a row that was simply expired.
+	_, _ = a.db.Exec(
+		"DELETE FROM tokens WHERE refresh_token = ? AND refresh_expires_at > 0 AND refresh_expires_at < ?",
+		req.RefreshToken, now,
+	)
+	httpError(w, http.StatusUnauthorized, "Invalid refresh token")
+}
+
+// revokeSession deletes a session row and its refresh history atomically. Used
+// by refresh-token reuse detection: a partial revoke (history gone, row alive)
+// would let a thief keep the rotated token.
+func (a *App) revokeSession(id int64) error {
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM refresh_used WHERE session_id = ?", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM tokens WHERE id = ?", id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // writeRefreshResponse answers a refresh with the session's current pair.
@@ -268,13 +326,50 @@ func (a *App) writeRefreshResponse(w http.ResponseWriter, token string, expiresA
 	writeJSON(w, http.StatusOK, response)
 }
 
+// logoutRequest carries the session's refresh token so a logout can still
+// revoke the session when it races a token rotation: by the time this request
+// lands, the access token the client captured may no longer be the row's
+// current token. The refresh token (or its just-consumed predecessor) still
+// names the row.
+type logoutRequest struct {
+	RefreshToken string `json:"refresh_token"`
+}
+
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if a.requireHuman(w, r) == nil {
+	var req logoutRequest
+	if !decodeOptionalJSON(w, r, &req) {
 		return
 	}
-	if token := auth.BearerToken(r); token != "" {
-		_, _ = a.db.Exec("DELETE FROM tokens WHERE token = ?", token)
+	access := auth.BearerToken(r)
+	u := a.currentUser(r)
+	if u != nil && u.IsService() {
+		httpError(w, http.StatusForbidden, "Machine tokens cannot perform this action")
+		return
 	}
+	refresh := strings.TrimSpace(req.RefreshToken)
+	// A valid access token is enough (the normal path). Without one, the
+	// refresh token is the credential that lets the client finish a logout
+	// that raced a rotation. Neither -> unauthenticated.
+	if u == nil && refresh == "" {
+		a.unauthorized(w)
+		return
+	}
+	// Delete by any secret that names the session: the current access token,
+	// the current refresh token, or the refresh token just consumed by a
+	// rotation (refresh_prev). This is intentionally idempotent: a logout of
+	// an already-rotated/deleted session succeeds without revealing which
+	// credential matched.
+	_, err := a.db.Exec(
+		"DELETE FROM tokens WHERE token = ? OR refresh_token = ? OR refresh_prev = ?",
+		access, refresh, refresh,
+	)
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not log out")
+		return
+	}
+	// Best-effort: the session is gone either way; history rows without a
+	// session are rejected forever and swept by the periodic cleaner.
+	_, _ = a.db.Exec("DELETE FROM refresh_used WHERE session_id NOT IN (SELECT id FROM tokens)")
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Logged out"})
 }
 
@@ -300,7 +395,7 @@ func (a *App) cleanupExpiredDevices() {
 func (a *App) handleCreateDevice(w http.ResponseWriter, r *http.Request) {
 	// Unauthenticated and one row per call, so cap it per client: without a
 	// limit a script could grow device_login without bound (rows live 300s).
-	if ok, wait := a.deviceCreateLimit.allow(a.proxyTrust.clientIP(r)); !ok {
+	if ok, wait := a.deviceCreateLimit.allow("ip:" + throttleIP(a.proxyTrust.clientIP(r))); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
 		httpError(w, http.StatusTooManyRequests, "Too many pairing codes requested; try again later")
 		return
@@ -462,7 +557,7 @@ func (a *App) handleVerifyDevice(w http.ResponseWriter, r *http.Request) {
 		deviceVerifyThrottled(w, wait)
 		return
 	}
-	if ok, wait := a.deviceVerifyLimit.allow("ip:" + a.proxyTrust.clientIP(r)); !ok {
+	if ok, wait := a.deviceVerifyLimit.allow("ip:" + throttleIP(a.proxyTrust.clientIP(r))); !ok {
 		deviceVerifyThrottled(w, wait)
 		return
 	}

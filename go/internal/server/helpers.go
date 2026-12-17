@@ -2,12 +2,15 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // cors handles CORS and preflight OPTIONS. `allowed` is the Origin allowlist
@@ -126,6 +129,53 @@ const maxJSONBodyBytes = 1 << 20 // 1 MiB
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		httpError(w, http.StatusUnprocessableEntity, "Invalid request body")
+		return false
+	}
+	return true
+}
+
+// maxRequestURIBytes caps the raw request target before it reaches the mux,
+// the access log or any handler. Go's MaxHeaderBytes already caps the request
+// line globally; this bound keeps a single attacker-controlled path from
+// becoming a multi-KB log line (and keeps the 414 explicit).
+const maxRequestURIBytes = 4 << 10
+
+// limitRequestURI rejects absurdly long request targets with 414. It sits
+// inside the access logger so even the rejection is logged (truncated).
+func limitRequestURI(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.RequestURI) > maxRequestURIBytes {
+			w.Header().Set("Connection", "close")
+			httpError(w, http.StatusRequestURITooLong, "URI too long")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// truncateForLog bounds an attacker-controlled string before it reaches a log
+// line. The cut is rune-safe so escaped log output never starts mid-rune.
+func truncateForLog(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.ValidString(s[:cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
+}
+
+// decodeOptionalJSON is decodeJSON with an empty body treated as "no fields"
+// (EOF is not an error). Used by endpoints whose body is optional, such as
+// logout (the refresh token is a compatibility aid, not a requirement).
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if r.Body == nil {
+		return true
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && !errors.Is(err, io.EOF) {
 		httpError(w, http.StatusUnprocessableEntity, "Invalid request body")
 		return false
 	}

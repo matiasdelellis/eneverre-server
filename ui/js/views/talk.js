@@ -66,7 +66,7 @@ async function arm() {
   syncTalkOverlay();
 }
 
-function disarm() {
+export function disarm() {
   armGen++;
   if (client) { client.userStopped = true; try { client.stop(); } catch {} client = null; }
   if (stream) { try { stream.getTracks().forEach((t) => t.stop()); } catch {} stream = null; }

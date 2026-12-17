@@ -53,6 +53,26 @@ var schema = []string{
 	// handleRefresh looks sessions up by refresh_token on every renewal; without
 	// this index that is a full-table scan.
 	`CREATE INDEX IF NOT EXISTS idx_tokens_refresh ON tokens(refresh_token)`,
+	// refresh_used keeps every consumed refresh token for the life of its
+	// session, so a token replayed after more than one rotation (no longer in
+	// refresh_prev) is still recognized as theft and revokes the family. Rows
+	// are removed when their session row disappears.
+	`CREATE TABLE IF NOT EXISTS refresh_used (
+		token TEXT PRIMARY KEY,
+		session_id INTEGER NOT NULL,
+		used_at INTEGER NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_refresh_used_session ON refresh_used(session_id)`,
+	// Record every consumed refresh token atomically with the rotation, in the
+	// same UPDATE. Doing it in a trigger avoids a second statement (and the
+	// SQLITE_BUSY_SNAPSHOT risk of a deferred read-then-write transaction).
+	`CREATE TRIGGER IF NOT EXISTS trg_tokens_refresh_history
+	 AFTER UPDATE OF refresh_prev ON tokens
+	 WHEN NEW.refresh_prev IS NOT NULL
+	 BEGIN
+	   INSERT OR IGNORE INTO refresh_used (token, session_id, used_at)
+	   VALUES (NEW.refresh_prev, NEW.id, NEW.refresh_prev_used_at);
+	 END`,
 	// Machine tokens linked to a user; the token inherits that user's role and
 	// camera ACL. Only a SHA-256 hash of the token is stored; the raw value is
 	// shown once by the create endpoint. scopes is a legacy column kept so an
@@ -169,8 +189,10 @@ var migrations = []string{
 	// enabled was added after the cameras table shipped; existing DBs need
 	// it backfilled to the same default the CREATE TABLE uses (enabled).
 	`ALTER TABLE cameras ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`,
-	// privacy_on persists the last runtime privacy state so a restart can
-	// start the camera paused, before the heartbeat seed reaches it.
+	// privacy_on persists the operator's manual privacy intent so a restart
+	// can start the camera paused, before the heartbeat seed reaches it. The
+	// firmware's own privacy report is re-read on every heartbeat and is not
+	// persisted (it must never turn into a sticky manual decision).
 	`ALTER TABLE cameras ADD COLUMN privacy_on INTEGER NOT NULL DEFAULT 0`,
 	// role scopes a token independently of its user: device-login sessions are
 	// deliberately issued as ordinary users even when an admin approves them.

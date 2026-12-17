@@ -4,7 +4,7 @@ import {
   loadJson, saveJson,
   TOKEN_KEY, REFRESH_KEY, USER_KEY, VIEW_KEY, USERCODE_KEY, USERCODE_NAME_KEY,
 } from "../util/storage.js";
-import { api, token, setOnUnauthorized } from "../api.js";
+import { api, token, setOnUnauthorized, invalidateSession } from "../api.js";
 import { clearThumbCache } from "../util/thumb-cache.js";
 import { t } from "../i18n.js";
 import {
@@ -49,10 +49,21 @@ export function setViewMode(mode) {
 
 export async function logout(silent = false) {
   const t = token();
+  const rt = get(REFRESH_KEY);
+  // Stop any in-flight refresh from writing its rotated pair back into
+  // localStorage after we clear it (otherwise a reload revives the session).
+  // Clear the credentials immediately: teardown below awaits dynamic imports,
+  // and a request firing in that window must not be able to start a refresh.
+  invalidateSession();
+  sessionRemove(VIEW_KEY);
+  remove(TOKEN_KEY);
+  remove(REFRESH_KEY);
+  remove(USER_KEY);
   const [
     { destroyWall, resetWall },
     { teardownPlaybackTimeline },
     { hidePtzModal },
+    { disarm },
     { exitUsersView },
     { exitCamerasView },
     { exitStatusView, stopDiskAlertPolling },
@@ -62,6 +73,7 @@ export async function logout(silent = false) {
     import("./wall.js"),
     import("./playback.js"),
     import("./ptz.js"),
+    import("./talk.js"),
     import("./users.js"),
     import("./cameras.js"),
     import("./status.js"),
@@ -72,6 +84,9 @@ export async function logout(silent = false) {
   resetWall();
   teardownPlaybackTimeline();
   hidePtzModal();
+  // Release the microphone and any live talk session. Without this the
+  // browser keeps the mic indicator on behind the login screen.
+  disarm();
   exitUsersView();
   exitCamerasView();
   exitStatusView();
@@ -84,14 +99,18 @@ export async function logout(silent = false) {
   // captures them fresh under the new session.
   clearThumbCache();
   resetOnLogout();
-  sessionRemove(VIEW_KEY);
-  remove(TOKEN_KEY);
-  remove(REFRESH_KEY);
-  remove(USER_KEY);
-  if (t && !silent) {
+  if (!silent && (t || rt)) {
+    // Send the refresh token too: if a rotation raced this logout, the access
+    // token may no longer name the session, but the refresh token (or the one
+    // it consumed) still does, so the server can revoke it.
     fetch("/api/auth/logout", {
       method: "POST",
-      headers: { Authorization: `Bearer ${t}` },
+      headers: {
+        "Content-Type": "application/json",
+        ...(t ? { Authorization: `Bearer ${t}` } : {}),
+      },
+      body: JSON.stringify({ refresh_token: rt || "" }),
+      keepalive: true,
     }).catch(() => {});
   }
   showLogin();

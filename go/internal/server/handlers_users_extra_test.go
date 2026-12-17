@@ -211,6 +211,20 @@ func TestAdminPasswordChangeRevokesSessions(t *testing.T) {
 			t.Fatalf("insert token: %v", err)
 		}
 	}
+	// A machine token and an approved-but-unclaimed TV pairing must not
+	// outlive an incident-response reset either.
+	if _, err := a.db.Exec(
+		"INSERT INTO service_tokens (name, username, prefix, token_hash, created_at, expires_at) " +
+			"VALUES ('zabbix', 'bob', 'envr_svc_abcd', 'hash', 0, 9999999999)",
+	); err != nil {
+		t.Fatalf("insert service token: %v", err)
+	}
+	if _, err := a.db.Exec(
+		"INSERT INTO device_login (device_code, user_code, status, username, expires_at) " +
+			"VALUES ('dev-code', 'ABC123', 'approved', 'bob', 9999999999)",
+	); err != nil {
+		t.Fatalf("insert device_login: %v", err)
+	}
 	w := httptest.NewRecorder()
 	r := adminRequest(t, a, http.MethodPut, "/api/users/bob/password", "admin", "adminpw", `{"password":"newpw"}`)
 	r.SetPathValue("username", "bob")
@@ -222,6 +236,20 @@ func TestAdminPasswordChangeRevokesSessions(t *testing.T) {
 	_ = a.db.QueryRow("SELECT COUNT(*) FROM tokens WHERE username='bob'").Scan(&n)
 	if n != 0 {
 		t.Errorf("bob still has %d sessions after admin password reset; want 0", n)
+	}
+	for _, q := range []struct {
+		table string
+		where string
+	}{
+		{"service_tokens", "username='bob'"},
+		{"device_login", "username='bob'"},
+	} {
+		if err := a.db.QueryRow("SELECT COUNT(*) FROM " + q.table + " WHERE " + q.where).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%s still has %d bob rows after admin password reset; want 0", q.table, n)
+		}
 	}
 }
 

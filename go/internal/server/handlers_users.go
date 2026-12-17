@@ -165,17 +165,53 @@ func (a *App) handleChangeMyPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	release(false)
-	// Changing your own password satisfies any pending force-change flag.
-	if _, err := a.db.Exec("UPDATE users SET password = ?, must_change_password = 0 WHERE username = ?",
-		auth.GeneratePasswordHash(req.NewPassword), me.Username); err != nil {
+	// Changing your own password satisfies any pending force-change flag. Do
+	// the update and the session revocation in one transaction: a failure to
+	// revoke must not leave stolen tokens alive behind a 200.
+	current := auth.BearerToken(r)
+	// Hash before opening the write transaction: PBKDF2 takes ~100ms and
+	// holding SQLite's single writer that long blocks every recorder index
+	// insert and API write.
+	newHash := auth.GeneratePasswordHash(req.NewPassword)
+	tx, err := a.db.Begin()
+	if err != nil {
 		httpError(w, http.StatusInternalServerError, "Could not update password")
 		return
 	}
-	// A password change must not leave old sessions valid — otherwise a token
-	// stolen before the reset survives it. Revoke every other session for this
-	// user but keep the caller's current token so they aren't logged out mid-change.
-	current := auth.BearerToken(r)
-	_, _ = a.db.Exec("DELETE FROM tokens WHERE username = ? AND token != ?", me.Username, current)
+	defer tx.Rollback()
+	res, err := tx.Exec("UPDATE users SET password = ?, must_change_password = 0 WHERE username = ?",
+		newHash, me.Username)
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not update password")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		httpError(w, http.StatusNotFound, "User not found")
+		return
+	}
+	// Revoke every other session for this user but keep the caller's current
+	// token so they aren't logged out mid-change.
+	if _, err := tx.Exec("DELETE FROM tokens WHERE username = ? AND token != ?", me.Username, current); err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not update password")
+		return
+	}
+	if _, err := tx.Exec("DELETE FROM refresh_used WHERE session_id NOT IN (SELECT id FROM tokens)"); err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not update password")
+		return
+	}
+	// A forced change (bootstrap/admin reset) is a reset-like event: machine
+	// tokens linked to the account must not outlive it. A routine self change
+	// leaves service tokens alone.
+	if me.MustChangePassword {
+		if _, err := tx.Exec("DELETE FROM service_tokens WHERE username = ?", me.Username); err != nil {
+			httpError(w, http.StatusInternalServerError, "Could not update password")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not update password")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Password updated"})
 }
 
@@ -280,6 +316,7 @@ func (a *App) handleRevokeMySession(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusNotFound, "Session not found")
 		return
 	}
+	_, _ = a.db.Exec("DELETE FROM refresh_used WHERE session_id = ?", sessionID)
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Session revoked"})
 }
 
@@ -337,22 +374,6 @@ func (a *App) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 	// last two admins would each pass isLastAdmin above, then leave none. A
 	// single SQLite statement is atomic, so this check can't be raced.
 	username := r.PathValue("username")
-	res, err := a.db.Exec(
-		"UPDATE users SET role = ? WHERE username = ? AND (? = 'admin' OR role != 'admin' OR "+notLastAdminSQL+")",
-		req.Role, username, req.Role,
-	)
-	if err != nil {
-		httpError(w, http.StatusInternalServerError, "Could not update role")
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		if a.userExists(username) {
-			httpError(w, http.StatusBadRequest, "Cannot demote the last admin")
-			return
-		}
-		httpError(w, http.StatusNotFound, "User not found")
-		return
-	}
 	// Device-login sessions carry a role override so a TV is never admin.
 	// Keep that override in step with the new role (clamped to user when the
 	// account becomes admin); password sessions have a NULL role and follow
@@ -361,8 +382,40 @@ func (a *App) handleUpdateRole(w http.ResponseWriter, r *http.Request) {
 	if sessionRole == auth.RoleAdmin {
 		sessionRole = auth.RoleUser
 	}
-	_, _ = a.db.Exec("UPDATE tokens SET role = ? WHERE username = ? AND role IS NOT NULL",
-		sessionRole, username)
+	tx, err := a.db.Begin()
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not update role")
+		return
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(
+		"UPDATE users SET role = ? WHERE username = ? AND (? = 'admin' OR role != 'admin' OR "+notLastAdminSQL+")",
+		req.Role, username, req.Role,
+	)
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not update role")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		_ = tx.Rollback()
+		if a.userExists(username) {
+			httpError(w, http.StatusBadRequest, "Cannot demote the last admin")
+			return
+		}
+		httpError(w, http.StatusNotFound, "User not found")
+		return
+	}
+	// A failure here used to leave a demoted device session with its old,
+	// broader role until the next restart.
+	if _, err := tx.Exec("UPDATE tokens SET role = ? WHERE username = ? AND role IS NOT NULL",
+		sessionRole, username); err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not update role")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not update role")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Role updated"})
 }
 
@@ -389,8 +442,16 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username := r.PathValue("username")
-	res, err := a.db.Exec("UPDATE users SET password = ?, must_change_password = ? WHERE username = ?",
-		auth.GeneratePasswordHash(req.Password), req.MustChangePassword, username)
+	// See handleChangeMyPassword: hash outside the write transaction.
+	newHash := auth.GeneratePasswordHash(req.Password)
+	tx, err := a.db.Begin()
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not update password")
+		return
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec("UPDATE users SET password = ?, must_change_password = ? WHERE username = ?",
+		newHash, req.MustChangePassword, username)
 	if err != nil {
 		httpError(w, http.StatusInternalServerError, "Could not update password")
 		return
@@ -399,9 +460,26 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusNotFound, "User not found")
 		return
 	}
-	// An admin-forced reset revokes all of the target user's sessions, so a
-	// compromised token can't outlive the reset.
-	_, _ = a.db.Exec("DELETE FROM tokens WHERE username = ?", username)
+	// An admin-forced reset revokes every credential of the target user:
+	// sessions, machine tokens linked to the account, and approved device
+	// pairings. Camera ACL grants are configuration, not credentials,
+	// and are kept. A compromised token (or a TV pairing approved just before
+	// the reset) must not outlive it.
+	for _, stmt := range []string{
+		"DELETE FROM tokens WHERE username = ?",
+		"DELETE FROM service_tokens WHERE username = ?",
+		"DELETE FROM device_login WHERE username = ?",
+		"DELETE FROM refresh_used WHERE session_id NOT IN (SELECT id FROM tokens)",
+	} {
+		if _, err := tx.Exec(stmt, username); err != nil {
+			httpError(w, http.StatusInternalServerError, "Could not update password")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not update password")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Password updated"})
 }
 
@@ -443,13 +521,22 @@ func (a *App) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "Cannot delete the last admin")
 		return
 	}
-	// Guarded in-statement too (see handleUpdateRole).
-	res, err := a.db.Exec("DELETE FROM users WHERE username = ? AND (role != 'admin' OR "+notLastAdminSQL+")", username)
+	// Guarded in-statement too (see handleUpdateRole). The dependent rows are
+	// deleted in the same transaction: a partial delete used to leave tokens
+	// and ACL grants that a later user with the same username would inherit.
+	tx, err := a.db.Begin()
+	if err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not delete user")
+		return
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec("DELETE FROM users WHERE username = ? AND (role != 'admin' OR "+notLastAdminSQL+")", username)
 	if err != nil {
 		httpError(w, http.StatusInternalServerError, "Could not delete user")
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		_ = tx.Rollback()
 		if a.userExists(username) {
 			httpError(w, http.StatusBadRequest, "Cannot delete the last admin")
 			return
@@ -457,9 +544,21 @@ func (a *App) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusNotFound, "User not found")
 		return
 	}
-	// Best-effort cleanup of the deleted user's sessions and machine tokens.
-	_, _ = a.db.Exec("DELETE FROM tokens WHERE username = ?", username)
-	_, _ = a.db.Exec("DELETE FROM service_tokens WHERE username = ?", username)
-	_, _ = a.db.Exec("DELETE FROM camera_acl WHERE username = ?", username)
+	for _, stmt := range []string{
+		"DELETE FROM tokens WHERE username = ?",
+		"DELETE FROM service_tokens WHERE username = ?",
+		"DELETE FROM camera_acl WHERE username = ?",
+		"DELETE FROM device_login WHERE username = ?",
+		"DELETE FROM refresh_used WHERE session_id NOT IN (SELECT id FROM tokens)",
+	} {
+		if _, err := tx.Exec(stmt, username); err != nil {
+			httpError(w, http.StatusInternalServerError, "Could not delete user")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		httpError(w, http.StatusInternalServerError, "Could not delete user")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"message": "User deleted"})
 }

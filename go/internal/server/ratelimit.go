@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -22,20 +23,28 @@ import (
 //
 // Two refinements keep the caps from being turned against legitimate users:
 //
-//   - The per-username cap only blocks sources that are themselves failing
-//     (a recent strike or an attempt in flight). Otherwise ten wrong guesses
-//     at "admin" from anywhere would lock the real admin out for as long as
-//     the attacker cared to keep it up; now a clean client still gets through
-//     (one attempt at a time while the account is under attack) and each
-//     attacking IP is cut to a single attempt.
 //   - Checks reserve the attempt (begin/release) instead of reading counters
 //     that are only bumped after the ~100ms PBKDF2 pass. Without that, a burst
 //     of concurrent requests all passed the check before the first failure
 //     landed, which is exactly the CPU starvation the cap exists to stop.
+//   - IPv6 sources are keyed by their /64. A single host usually owns an
+//     entire /64, so keying by the full address let an attacker get one free
+//     attempt per address and bypass both the per-IP and the per-username cap.
+//
+// The per-username cap is unconditional. An attacker can therefore lock a
+// username out of password login for up to authStrikeWindow (5 minutes), but
+// cannot revoke an existing session; the alternative (sparing "clean" sources)
+// made the cap unenforceable against any attacker with more than one address.
 const (
 	authStrikeWindow = 5 * time.Minute
 	maxFailsPerIP    = 20
 	maxFailsPerUser  = 10
+	// Hard bounds keep the maps from growing without limit under an attack
+	// that rotates usernames or addresses. When full, an arbitrary live entry
+	// is evicted: memory stays bounded at the cost of occasionally forgetting
+	// one strike (the per-IP/per-user windows still apply to tracked keys).
+	maxThrottleStrikes = 16 * 1024
+	maxWindowEntries   = 8 * 1024
 	// inflightRetry is the Retry-After for a request refused only because
 	// earlier attempts from the same source are still being verified.
 	inflightRetry = time.Second
@@ -68,6 +77,22 @@ func newAuthThrottle() *authThrottle {
 	return &authThrottle{strikes: make(map[string]*strikeEntry), inflight: make(map[string]int)}
 }
 
+// throttleIP canonicalizes an address for a throttle key. IPv4 stays as-is;
+// IPv6 collapses to its /64, because one host normally controls the whole
+// prefix and per-address keys would grant an attacker one free attempt per
+// address. Invalid input is returned unchanged (callers validate the peer
+// separately); it still works as an opaque key.
+func throttleIP(raw string) string {
+	ip := net.ParseIP(raw)
+	if ip == nil {
+		return raw
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String()
+}
+
 // strikesLocked returns the live strike count for key and when its window
 // resets, dropping an expired entry. Caller holds t.mu.
 func (t *authThrottle) strikesLocked(key string, now time.Time) (int, time.Time) {
@@ -94,7 +119,7 @@ func (t *authThrottle) begin(ip, user string) (release func(failed bool), wait t
 	if t == nil {
 		return func(bool) {}, 0, true
 	}
-	ipKey, userKey := "ip:"+ip, "user:"+user
+	ipKey, userKey := "ip:"+throttleIP(ip), "user:"+user
 	now := time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -111,9 +136,10 @@ func (t *authThrottle) begin(ip, user string) (release func(failed bool), wait t
 		}
 		return nil, inflightRetry, false
 	}
-	// Per-username cap: only for a source that is itself failing or already
-	// has an attempt in flight (see the comment at the top of this file).
-	if userStrikes+t.inflight[userKey] >= maxFailsPerUser && (ipStrikes > 0 || ipBusy > 0) {
+	// Per-username cap, unconditional: a fresh source address must not grant
+	// an extra attempt on an account that already exhausted its window (see
+	// the comment at the top of this file).
+	if userStrikes+t.inflight[userKey] >= maxFailsPerUser {
 		if userStrikes >= maxFailsPerUser {
 			return nil, userReset.Sub(now), false
 		}
@@ -142,10 +168,19 @@ func (t *authThrottle) finish(ipKey, userKey string, failed bool) {
 		delete(t.strikes, userKey)
 		return
 	}
-	if len(t.strikes) > 4096 { // sweep expired entries before growing further
+	if len(t.strikes) >= maxThrottleStrikes {
+		// Sweep expired entries first; if the map is still full of live
+		// entries, evict one arbitrary key so an attacker cannot grow it
+		// without bound. Bounded memory beats perfect strike accounting.
 		for k, e := range t.strikes {
 			if now.After(e.resetAt) {
 				delete(t.strikes, k)
+			}
+		}
+		if len(t.strikes) >= maxThrottleStrikes {
+			for k := range t.strikes {
+				delete(t.strikes, k)
+				break
 			}
 		}
 	}
@@ -189,10 +224,16 @@ func (l *windowLimiter) allow(key string) (bool, time.Duration) {
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.entries) > 4096 {
+	if len(l.entries) >= maxWindowEntries {
 		for k, e := range l.entries {
 			if now.After(e.resetAt) {
 				delete(l.entries, k)
+			}
+		}
+		if len(l.entries) >= maxWindowEntries {
+			for k := range l.entries {
+				delete(l.entries, k)
+				break
 			}
 		}
 	}

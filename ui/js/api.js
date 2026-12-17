@@ -91,6 +91,17 @@ function isTimeoutError(err) {
 // and log the session out.
 let refreshing = null;
 
+// sessionGen is bumped by invalidateSession() (logout). A refresh that was
+// already in flight must not write its rotated pair back into localStorage
+// after the user logged out — otherwise a reload "revives" the session. The
+// generation check is what makes logout win the race deterministically.
+let sessionGen = 0;
+
+/** Invalidates any in-flight refresh so it cannot persist tokens after logout. */
+export function invalidateSession() {
+  sessionGen++;
+}
+
 /**
  * Exchanges the stored refresh token for a fresh access/refresh pair.
  * Resolves true when the session was renewed (tokens already stored).
@@ -100,6 +111,7 @@ export function refreshSession() {
   const rt = get(REFRESH_KEY);
   if (!rt) return Promise.resolve(false);
   if (!refreshing) {
+    const gen = sessionGen;
     refreshing = (async () => {
       // A network blip at the moment of expiry must not kill a valid session:
       // retry once after a short pause before giving up. Only a definitive
@@ -112,12 +124,14 @@ export function refreshSession() {
             body: JSON.stringify({ refresh_token: rt }),
             signal: joinSignals(null, DEFAULT_TIMEOUT_MS),
           });
+          if (gen !== sessionGen) return false; // logged out mid-flight
           if (!r.ok) {
             // Another tab may have rotated the pair first; if the stored token
             // changed under us, its refresh succeeded and we can ride it.
             return get(REFRESH_KEY) !== rt;
           }
           const data = await r.json();
+          if (gen !== sessionGen) return false; // logged out while decoding
           set(TOKEN_KEY, data.token);
           set(REFRESH_KEY, data.refresh_token);
           if (data.role) {

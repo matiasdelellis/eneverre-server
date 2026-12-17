@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // failN records n failed attempts for ip+user through the public API.
@@ -50,24 +51,49 @@ func TestAuthThrottleBlocksAfterUserCap(t *testing.T) {
 	}
 }
 
-// The per-username cap must not let an attacker lock the real user out: a
-// source with no failures of its own still gets through, and its success
-// clears the username's slate.
-func TestAuthThrottleUserCapSparesCleanSource(t *testing.T) {
+// The per-username cap is unconditional: rotating source addresses must not
+// grant an attacker one free guess per address. A success can no longer clear
+// the slate while the cap is active (it cannot be attempted), which is the
+// price of enforcing the cap; the window self-expires after five minutes.
+func TestAuthThrottleUserCapAppliesAcrossSources(t *testing.T) {
 	th := newAuthThrottle()
 	failN(t, th, maxFailsPerUser, func(i int) string { return "203.0.113." + strconv.Itoa(i) }, fixed("admin"))
+	if !blockedFor(th, "198.51.100.20", "admin") {
+		t.Fatal("a fresh source bypassed the per-user cap")
+	}
+	// The clean source is still free to try a different username.
+	if blockedFor(th, "198.51.100.20", "bob") {
+		t.Fatal("unrelated username should not be blocked by admin's strikes")
+	}
+	// Expire the window and verify the account is usable again.
+	th.mu.Lock()
+	for _, e := range th.strikes {
+		e.resetAt = time.Now().Add(-time.Second)
+	}
+	th.mu.Unlock()
 	release, _, ok := th.begin("198.51.100.20", "admin")
 	if !ok {
-		t.Fatal("a clean source was locked out by other sources' failures")
+		t.Fatal("admin should be usable after the strike window expires")
 	}
-	// While that attempt is in flight the clean source counts as busy, so a
-	// parallel guess from it is held back.
-	if !blockedFor(th, "198.51.100.20", "admin") {
-		t.Fatal("a second concurrent attempt on a capped account should wait")
+	release(false)
+}
+
+// One IPv6 host normally controls a whole /64; rotating the low bits must not
+// produce a fresh throttle key (nor a fresh device/crash-report bucket).
+func TestThrottleIPNormalizesIPv6To64(t *testing.T) {
+	a := throttleIP("2001:db8:1:2:aaaa:bbbb:cccc:dddd")
+	b := throttleIP("2001:db8:1:2:1111:2222:3333:4444")
+	if a != b {
+		t.Fatalf("same /64 produced different keys: %q vs %q", a, b)
 	}
-	release(false) // correct password
-	if blockedFor(th, "203.0.113.1", "admin") {
-		t.Fatal("success should clear the per-user strikes")
+	if a == throttleIP("2001:db8:1:3::1") {
+		t.Fatal("different /64s must produce different keys")
+	}
+	if got := throttleIP("192.0.2.5"); got != "192.0.2.5" {
+		t.Fatalf("IPv4 key = %q, want 192.0.2.5", got)
+	}
+	if got := throttleIP("::ffff:192.0.2.5"); got != "192.0.2.5" {
+		t.Fatalf("IPv4-mapped key = %q, want 192.0.2.5", got)
 	}
 }
 
