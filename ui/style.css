@@ -234,9 +234,8 @@ input {
 }
 
 /* Svelte mount points; display:contents lets the rendered roots participate
-   directly in the parent flex layouts (#login and #app). */
-#login-svelte,
-#force-pw-svelte,
+   directly in the parent flex layouts (#auth-root and #app). */
+#auth-root,
 #app-svelte,
 #view-tabs-shell,
 #overlay-root,

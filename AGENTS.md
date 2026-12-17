@@ -784,7 +784,8 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   Users/Cameras/Status/device-auth full-screen overlays from
   `appState.overlay` (`ui/js/state.svelte.js`, mirrored by `state.setOverlay`)
   and `deviceAuthState.visible`, making the background app inert; the
-  controllers no longer hide static sections. `GlobalTopbarControls.svelte`
+  controllers no longer hide static sections. `AuthHost.svelte` renders
+  Login/ForcePassword from `appState.screen` and keeps `#app.hidden` in step. `GlobalTopbarControls.svelte`
   renders ThemeToggle + UserMenu in whichever topbar is active (Shell hides
   its copy while an overlay is open) instead of reparenting one DOM node.
   `Sidebar.svelte` renders `sidebarState`;

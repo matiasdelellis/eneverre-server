@@ -1,47 +1,24 @@
 <script>
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { api } from "../js/api.js";
   import { t, getSupportedLangs, getLang, setLang, langName } from "../js/i18n.js";
   import {
     set, saveJson, loadJson, USER_KEY, TOKEN_KEY, REFRESH_KEY,
   } from "../js/util/storage.js";
 
+  let username = $state(loadJson(USER_KEY)?.username || "");
+  let password = $state("");
   let error = $state("");
   let busy = $state(false);
-  let formEl = $state(null);
-
-  // Clear per-attempt state and prefill the username remembered from the last
-  // successful login. The password is deliberately cleared on every show
-  // (including after logout). showLogin() still performs a DOM-level fallback
-  // for the initial boot, before this component's listener exists.
-  function show(e) {
-    const username = e?.detail?.username ?? loadJson(USER_KEY)?.username ?? "";
-    error = "";
-    busy = false;
-    if (!formEl) return;
-    formEl.reset();
-    if (formEl.elements.username) formEl.elements.username.value = username;
-    // Don't steal focus while boot.js is restoring a stored session: showApp()
-    // is about to hide this screen.
-    if (!document.documentElement.classList.contains("booting") &&
-        !document.getElementById("login")?.hidden) {
-      formEl.elements.password?.focus();
-    }
-  }
+  let passwordEl = $state(null);
 
   onMount(() => {
-    document.addEventListener("eneverre:showlogin", show);
-    show();
-    return () => document.removeEventListener("eneverre:showlogin", show);
+    tick().then(() => passwordEl?.focus());
   });
 
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
-    const form = e.currentTarget;
-    const fd = new FormData(form);
-    const username = String(fd.get("username") || "");
-    const password = String(fd.get("password") || "");
     error = "";
     busy = true;
     try {
@@ -79,7 +56,7 @@
   }
 </script>
 
-<form id="login-form" class="card" bind:this={formEl} onsubmit={submit}>
+<form id="login-form" class="card" onsubmit={submit}>
   <div class="brand brand-login">
     <img class="brand-icon" src="/eneverre.svg" alt="" />
     <h1>Eneverre</h1>
@@ -87,11 +64,11 @@
   <p class="muted">{t("login.tagline")}</p>
   <label>
     <span>{t("login.username")}</span>
-    <input name="username" autocomplete="username" required />
+    <input name="username" autocomplete="username" bind:value={username} required />
   </label>
   <label>
     <span>{t("login.password")}</span>
-    <input name="password" type="password" autocomplete="current-password" required />
+    <input name="password" type="password" autocomplete="current-password" bind:value={password} bind:this={passwordEl} required />
   </label>
   <button type="submit" disabled={busy} aria-busy={busy}>{t("login.signin")}</button>
   <p id="login-error" class="error" role="alert" hidden={!error}>{error}</p>

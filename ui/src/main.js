@@ -1,6 +1,5 @@
 import { mount } from "svelte";
-import Login from "./Login.svelte";
-import ForcePassword from "./ForcePassword.svelte";
+import AuthHost from "./AuthHost.svelte";
 import Shell from "./Shell.svelte";
 import OverlayHost from "./OverlayHost.svelte";
 import SchedulesModal from "./SchedulesModal.svelte";
@@ -12,15 +11,12 @@ import SettingsModal from "./SettingsModal.svelte";
 import DialogHost from "./DialogHost.svelte";
 import PtzOverlay from "./PtzOverlay.svelte";
 
-// Svelte owns the login, force-password screen and the app-shell skeleton.
-// main.js mounts them before importing app.js: the vanilla boot calls
-// showLogin()/showApp(), looks up #login-form, and wires the shell's IDs as
-// before.
-const loginTarget = document.getElementById("login-svelte");
-if (loginTarget) mount(Login, { target: loginTarget });
-
-const forcePasswordTarget = document.getElementById("force-pw-svelte");
-if (forcePasswordTarget) mount(ForcePassword, { target: forcePasswordTarget });
+// Svelte owns the login/force-password screens (AuthHost), the app-shell
+// skeleton and the overlay host. main.js mounts them before importing app.js;
+// the vanilla boot just calls showLogin()/showApp() to flip the reactive
+// screen state and finish the boot overlay.
+const authTarget = document.getElementById("auth-root");
+if (authTarget) mount(AuthHost, { target: authTarget });
 
 const shellTarget = document.getElementById("app-svelte");
 if (shellTarget) mount(Shell, { target: shellTarget });

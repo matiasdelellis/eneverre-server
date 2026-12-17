@@ -1,22 +1,13 @@
-import { $ } from "../util/dom.js";
 import { finishBoot } from "./login.js";
+import { appState } from "../state.svelte.js";
 
-// The force-password gate itself is a Svelte component
-// (ui/src/ForcePassword.svelte). This module keeps the shell-level hook that
-// login, api.js and app-shell call: reveal the static screen and hand the
-// optional current password to the component.
+// The force-password gate itself is ForcePassword.svelte (rendered by
+// AuthHost). This module keeps the shell-level hook that login, api.js and
+// app-shell call: switch to the screen and hand over the optional current
+// password so the user only has to enter the new one.
 
 export function showForcePasswordChange(currentPassword = "") {
-  $("#login").hidden = true;
-  $("#app").hidden = true;
-  const screen = $("#force-pw");
-  if (!screen) return;
-  screen.hidden = false;
-  document.dispatchEvent(new CustomEvent("eneverre:showforcepw", {
-    detail: { currentPassword },
-  }));
-  // Fallback focus for the initial boot order; the component repeats it.
-  const selector = currentPassword ? "[name=new_password]" : "[name=current_password]";
-  screen.querySelector(selector)?.focus();
+  appState.forceCurrentPassword = currentPassword || "";
+  appState.screen = "force-pw";
   finishBoot();
 }

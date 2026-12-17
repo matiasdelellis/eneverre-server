@@ -4,4 +4,7 @@
 // reactively without querying/hiding DOM sections.
 export const appState = $state({
   overlay: null, // null | "account" | "users" | "cameras" | "status"
+  // Active top-level screen: boot (hidden), login, force-pw, or app.
+  screen: "boot",
+  forceCurrentPassword: "",
 });

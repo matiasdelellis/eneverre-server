@@ -15,6 +15,7 @@ import { camerasState } from "./cameras.svelte.js";
 import { schedulesState } from "./schedules.svelte.js";
 import { sidebarState } from "./sidebar.svelte.js";
 import { deviceAuthState } from "./device-auth.svelte.js";
+import { appState } from "../state.svelte.js";
 import { closeUserMenu, refreshUserMenu } from "../ui/user-menu.js";
 import { showLogin } from "./login.js";
 import { can } from "../util/role.js";
@@ -311,8 +312,6 @@ function onOverlayChange(name) {
 }
 
 export async function showApp() {
-  $("#login").hidden = true;
-  $("#app").hidden = false;
   const u = loadJson(USER_KEY);
   // A still-pending forced password change (e.g. the page was reloaded before
   // it completed) gates the app until it is done.
@@ -321,6 +320,7 @@ export async function showApp() {
     showForcePasswordChange();
     return;
   }
+  appState.screen = "app";
   // The user menu is a Svelte component; refreshUserMenu mutates its store,
   // which also controls the wrapper's hidden state.
   refreshUserMenu(u);
@@ -438,7 +438,7 @@ function initDeepLinks() {
     // Skip on the login / forced-password screens — the URL is still theirs
     // to drive (usercode flow, etc.). On a successful popstate the user is in
     // the main app (logged in) and the URL state is the source of truth.
-    if (!$("#login").hidden || !$("#force-pw").hidden || deviceAuthState.visible) return;
+    if (appState.screen !== "app" || deviceAuthState.visible) return;
     // A bare "/" (no navigable params) means "all cameras, live".
     const state = parseUrlState() || { view: "live", filter: { type: "all" }, t: null };
     applyUrlState(state);
