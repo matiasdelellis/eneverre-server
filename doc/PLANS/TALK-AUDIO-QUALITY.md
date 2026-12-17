@@ -1,8 +1,9 @@
 # Talk audio-quality improvements — plan
 
-Status: **partially done.** This document tracks the deferred improvements to
-the push-to-talk (two-way audio) path. Several related changes are **already
-implemented** and described under [Done](#done) for context.
+Status: **done.** All improvements tracked here (latency cap, AAC warm-up and
+drop-oldest, `a=fmtp` parsing, stateful resampling, native server-side
+G.722/AAC-LC encoding and `AudioWorklet` capture) are implemented; the sections
+below record the problem and resolution for each.
 
 See [`doc/TALK.md`](../TALK.md) for the client protocol and the overall talk
 architecture. The backend lives in `internal/backchannel` (RTSP + RTP send
@@ -18,10 +19,10 @@ browser client is `ui/js/util/talk-client.js`.
 | — | AAC buffer drop-oldest | `session.go` | Medium (freshness under backlog) | done | **done** |
 | 2 | Stateful resampling | `session.go` / `resample.go` | Low (subtle artifact) | done | **done** |
 | 3 | Parse AAC `a=fmtp` | `sdp.go` / `aac.go` | Medium (robustness on non-standard cameras) | ~40 lines | **done** (see below) |
-| A | `AudioWorklet` capture | `talk-client.js` (+ new worklet file) | High (latency + robustness) | refactor | deferred |
+| A | `AudioWorklet` capture | `talk-client.js` + `talk-processor.js` | High (latency + robustness) | done | **done** |
 
-- **#A (AudioWorklet)** is the biggest lever on talk latency and glitch-freeness,
-  but it's a client-side capture refactor, not a one-liner. Do it as its own task.
+- **#A (AudioWorklet)** is done: the browser captures via `talk-processor.js`
+  (audio thread, ~20 ms batches) with a ScriptProcessor fallback.
 - **#2 (stateful resampling)** is done: `resample.go` now carries phase and
   partial output samples across chunks (interval-average downsampling, linear
   interpolation upsampling). It became load-bearing with server-side G.722 and
@@ -220,6 +221,8 @@ bursts to the server, so the 400 ms buffer stays naturally low instead of taking
 
 ### Verdict
 
-Deferred to its own task. It's a real latency/robustness win and the largest
-lever on baseline talk latency, but it's a capture-path refactor, not a config
-change — worth doing deliberately, not folded into unrelated fixes.
+Done. `ui/js/util/talk-processor.js` is loaded via `audioWorklet.addModule`
+(Vite `?url` asset), converts float32→S16LE on the audio thread, batches
+~20 ms and transfers the Int16Array buffer to the main thread. If AudioWorklet
+is unavailable or fails to load, `talk-client.js` keeps the ScriptProcessor
+fallback.

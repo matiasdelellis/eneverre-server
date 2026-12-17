@@ -25,6 +25,10 @@ All notable changes to Eneverre are documented here. Versions follow
   as LPCM (which browsers cannot decode) and dropping audio from live. New
   recordings and live tiles now carry sound for G.711/G.722 cameras; unusual
   stereo/unsupported-rate G.711 still records as legacy LPCM.
+- **Push-to-talk captures the microphone with AudioWorklet.** Capture and
+  float→S16LE conversion now run on the audio thread in ~20 ms batches instead
+  of the deprecated main-thread `ScriptProcessor`, with a transparent fallback
+  when AudioWorklet is unavailable.
 
 ### Security
 

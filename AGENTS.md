@@ -43,10 +43,10 @@ embedded media engine adds `gortsplib` (RTSP client) + `mediacommon` (fMP4) +
   design for a date/time-stamped gap-fill caption (currently a static
   message).
 - [`doc/PLANS/TALK-AUDIO-QUALITY.md`](doc/PLANS/TALK-AUDIO-QUALITY.md) —
-  talk audio-quality work: what's done (G.711 latency cap, client-side AAC
-  silence warm-up + no server settle, AAC drop-oldest, AAC `a=fmtp` parsing,
-  stateful resampling, native server-side G.722/AAC-LC encoding) and what's
-  deferred (`AudioWorklet` capture).
+  talk audio-quality work: all planned items done (G.711 latency cap,
+  client-side AAC silence warm-up + no server settle, AAC drop-oldest, AAC
+  `a=fmtp` parsing, stateful resampling, native server-side G.722/AAC-LC
+  encoding, `AudioWorklet` capture with ScriptProcessor fallback).
 - [`doc/PLANS/TALK-BACKCHANNEL-LOCAL-GAPS.md`](doc/PLANS/TALK-BACKCHANNEL-LOCAL-GAPS.md) —
   superseded: the additive plan to close the backchannel gaps inside the
   hand-rolled client. The gortsplib swap below was done instead.
@@ -687,6 +687,8 @@ see request query strings and the more verbose media-engine traces
   client is `ui/js/util/talk-client.js`, wired to the topbar arm button
   (rendered by `Shell.svelte` from `talkState`) and a per-tile trigger
   (pointer-capture, no leaked listeners) managed by `ui/js/views/talk.js`.
+  Capture uses `AudioWorklet` (`ui/js/util/talk-processor.js`, ~20 ms batches)
+  with a `ScriptProcessor` fallback when AudioWorklet is unavailable.
   Note: WebSocket over HTTP/3 fails behind Caddy —
   restrict it to `protocols h1 h2` (documented in `doc/example/Caddyfile` and
   `doc/TALK.md#deployment-gotcha-websocket-over-http3`).
