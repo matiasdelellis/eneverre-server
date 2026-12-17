@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "check": "node scripts/check-ui.mjs",
-    "test": "node scripts/check-ui.mjs",
+    "test": "node scripts/check-ui.mjs && node --test scripts/format.test.mjs",
     "prebuild": "node scripts/clean-static.mjs && node scripts/check-ui.mjs",
     "build": "vite build",
     "preview": "vite preview"

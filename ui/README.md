@@ -33,7 +33,7 @@ vanilla app so the shell can call `showLogin()` and wire the hoisted IDs.
 ```bash
 npm ci
 npm run dev     # HMR on :5173, proxies /api (incl. talk WebSocket) to :8080
-npm test        # static checks: i18n parity/keys + icon table references
+npm test        # static i18n/icon checks + unit tests for UI utilities
 npm run build   # production build into ../go/static (runs checks first)
 ```
 
