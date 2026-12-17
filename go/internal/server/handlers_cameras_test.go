@@ -232,6 +232,52 @@ func TestPrivacyRejectsDisabledCamera(t *testing.T) {
 	}
 }
 
+// TestPrivacyEnableFailsClosedWhenFirmwareFails pins the security property:
+// enabling privacy must pause the local pipeline even when the camera's
+// control channel is down. The API still reports the partial failure (502),
+// but the NVR has already stopped recording/transmitting and persisted the
+// manual intent.
+func TestPrivacyEnableFailsClosedWhenFirmwareFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	a := withUsersApp(t)
+	insertUser(t, a.db, "admin", "adminpw", "admin")
+	a.camStore = camera.NewStore(a.db)
+	spec := camera.Spec{
+		ID: "cam1", Name: "Cam", Source: "rtsp://x/y", Enabled: true,
+		Privacy: true, ThinginoURL: srv.URL, ThinginoAPIKey: "k",
+	}
+	spec.ApplyPTZDefaults()
+	if _, err := a.camStore.Create(spec, 1); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	a.cameras = []camera.Camera{spec.Camera()}
+	a.privacy = map[string]bool{}
+
+	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, adminRequest(t, a, http.MethodPost,
+		"/api/camera/cam1/privacy?enable=true", "admin", "adminpw", ""))
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("privacy enable with dead firmware = %d, want 502 (body: %s)", w.Code, w.Body.String())
+	}
+	a.privacyMu.RLock()
+	effective, manual := a.privacy["cam1"], a.privacyManual["cam1"]
+	a.privacyMu.RUnlock()
+	if !effective || !manual {
+		t.Errorf("privacy did not fail closed: effective=%v manual=%v", effective, manual)
+	}
+	states, err := a.camStore.PrivacyStates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !states["cam1"] {
+		t.Error("manual privacy was not persisted despite the firmware failure")
+	}
+}
+
 // TestUpdateCameraReseedsRuntimeState pins the re-probe on edit: handleUpdateCamera
 // wipes the runtime caches (dropCameraState) and must seed them again, or an
 // in-service camera silently loses its heartbeat, talk codecs and PTZ position
@@ -275,6 +321,7 @@ func TestUpdateCameraReseedsRuntimeState(t *testing.T) {
 		insertUser(t, a.db, "admin", "adminpw", "admin")
 		a.camStore = camera.NewStore(a.db)
 		a.privacy = map[string]bool{}
+		a.privacyManual = map[string]bool{}
 		a.schedOff = map[string]bool{}
 		a.talkCodecs = map[string][]string{}
 		a.heartbeats = map[string]heartbeatInfo{}
@@ -364,6 +411,30 @@ func TestUpdateCameraReseedsRuntimeState(t *testing.T) {
 			t.Error("privacy state not refreshed from the camera after re-enabling")
 		}
 	})
+
+	t.Run("heartbeat cannot clear manual privacy", func(t *testing.T) {
+		// The camera reports privacy off (old firmware, a partial 200, or
+		// someone on the device), but the operator paused it manually. The
+		// heartbeat may add a pause, never remove one.
+		setPrivacy(false)
+		a := newApp(t, true)
+		a.privacyMu.Lock()
+		a.privacy["cam1"] = true
+		a.privacyManual["cam1"] = true
+		a.privacyMu.Unlock()
+		a.seedHeartbeatFor(a.cameras[0])
+		if !waitFor(func() bool { return heartbeatCached(a) }) {
+			t.Fatal("heartbeat cache never filled")
+		}
+		time.Sleep(200 * time.Millisecond) // privacy block runs after the cache write
+		a.privacyMu.RLock()
+		effective := a.privacy["cam1"]
+		manual := a.privacyManual["cam1"]
+		a.privacyMu.RUnlock()
+		if !effective || !manual {
+			t.Errorf("heartbeat cleared manual privacy: effective=%v manual=%v", effective, manual)
+		}
+	})
 }
 
 // TestUpdateCameraKeepsManualPrivacy pins that editing a camera doesn't lift
@@ -376,6 +447,7 @@ func TestUpdateCameraKeepsManualPrivacy(t *testing.T) {
 	insertUser(t, a.db, "admin", "adminpw", "admin")
 	a.camStore = camera.NewStore(a.db)
 	a.privacy = map[string]bool{"cam1": true}
+	a.privacyManual = map[string]bool{"cam1": true}
 	a.schedOff = map[string]bool{}
 	a.talkCodecs = map[string][]string{}
 	a.heartbeats = map[string]heartbeatInfo{}

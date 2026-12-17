@@ -52,6 +52,12 @@ func newSecLogger(path string) *secLogger {
 
 // event records one security event. It is safe for concurrent use.
 func (s *secLogger) event(ip, event, user, path, reason string) {
+	// Bound the attacker-controlled fields before both the structured log and
+	// the fail2ban file: quoteField can expand every control byte 4x, so an
+	// unbounded username/path would let an unauthenticated request write
+	// megabytes per attempt.
+	user = truncateForLog(user, 256)
+	path = truncateForLog(path, 512)
 	slog.Warn("security", "event", event, "ip", ip, "user", user, "path", path, "reason", reason)
 	if s == nil || s.w == nil {
 		return

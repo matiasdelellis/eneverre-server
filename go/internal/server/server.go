@@ -110,7 +110,14 @@ type App struct {
 	// the privacy endpoint toggles it. Guarded by privacyMu since handlers run
 	// concurrently and /api/cameras reads it.
 	privacyMu sync.RWMutex
-	privacy   map[string]bool
+	// privacy is the EFFECTIVE state shown to clients and applied to the
+	// engine: manualPrivacy OR the firmware's own privacy report. A firmware
+	// report can add a pause but never clears an operator's manual one.
+	privacy map[string]bool
+	// privacyManual is the operator's intent, the only privacy state persisted
+	// (cameras.privacy_on). The heartbeat refreshes the firmware half but
+	// leaves this alone. Guarded by privacyMu; nil-safe for tests.
+	privacyManual map[string]bool
 	// privacyGen counts manual privacy writes per camera (handlePrivacy, and
 	// the carry-over on camera update). A heartbeat snapshots it before its
 	// ~1s firmware fetch and drops its reading if it moved meanwhile, so a
@@ -169,13 +176,23 @@ type App struct {
 	// publishes.
 	updatesRoot     string
 	updatesRegistry *updates.Registry
+	// apkSlots bounds concurrent public APK downloads (a slow reader holds a
+	// socket and a file descriptor). apkPerIP bounds one source so a single
+	// client cannot occupy every global slot. Nil in hand-built test Apps,
+	// which means "no limit"; New always allocates them.
+	apkSlots chan struct{}
+	apkMu    sync.Mutex
+	apkPerIP map[string]int
 
 	// talk tracks the live two-way-audio backchannel session per camera id.
 	// A camera is present in the map (possibly with a nil placeholder during
 	// RTSP setup) while a client is talking, so a second client is rejected.
-	// Guarded by talkMu since talk handlers run concurrently.
-	talkMu sync.Mutex
-	talk   map[string]*backchannel.Session
+	// talkToken lets CloseTalk invalidate an in-flight reservation without
+	// deleting a newer one that reserved the slot afterwards. Guarded by
+	// talkMu since talk handlers run concurrently.
+	talkMu    sync.Mutex
+	talk      map[string]*backchannel.Session
+	talkToken map[string]uint64
 
 	// talkCodecs holds the push-to-talk codecs each camera accepts, discovered by
 	// probing its backchannel SDP once at startup (see seedTalkCodecs). Guarded
@@ -261,12 +278,16 @@ func New(cfg *config.Config, db *sql.DB, camStore *camera.Store, schedStore *sch
 		crashReportLimit:   newWindowLimiter(crashReportsPerWin, crashReportWindow),
 		proxyTrust:         newProxyTrust(cfg.TrustedProxies()),
 		privacy:            make(map[string]bool),
+		privacyManual:      make(map[string]bool),
 		heartbeats:         make(map[string]heartbeatInfo),
 		schedOff:           make(map[string]bool),
 		privacyOps:         make(map[string]*sync.Mutex),
 		updatesRoot:        updatesRoot,
 		updatesRegistry:    updatesRegistry,
 		talk:               make(map[string]*backchannel.Session),
+		talkToken:          make(map[string]uint64),
+		apkSlots:           make(chan struct{}, 8),
+		apkPerIP:           make(map[string]int),
 		talkCodecs:         make(map[string][]string),
 		startedAt:          time.Now(),
 	}
@@ -389,16 +410,23 @@ func (a *App) PrivacyState(id string) bool {
 	return a.privacy[id]
 }
 
-// SetInitialPrivacy seeds the runtime privacy map from the persisted camera
-// state. Called once at startup, before SetMediaEngine, so /api/cameras
-// withholds the live URLs from the first request instead of waiting for the
-// heartbeat seed, and SetMediaEngine re-applies the pause to every camera.
+// SetInitialPrivacy seeds the manual and effective privacy maps from the
+// persisted camera state. Called once at startup, before SetMediaEngine, so
+// /api/cameras withholds the live URLs from the first request instead of
+// waiting for the heartbeat seed, and SetMediaEngine re-applies the pause.
 func (a *App) SetInitialPrivacy(states map[string]bool) {
 	a.privacyMu.Lock()
 	defer a.privacyMu.Unlock()
+	if a.privacy == nil {
+		a.privacy = make(map[string]bool)
+	}
+	if a.privacyManual == nil {
+		a.privacyManual = make(map[string]bool)
+	}
 	for id, on := range states {
 		if on {
 			a.privacy[id] = true
+			a.privacyManual[id] = true
 		}
 	}
 }
@@ -576,9 +604,8 @@ func (a *App) seedHeartbeats() {
 // background (no-op for cameras without thingino credentials). Called at
 // startup by seedHeartbeats, again when a camera is created or updated, and
 // on every heartbeatLoop tick. One fetch feeds both consumers: the privacy
-// state map (which re-pauses a camera found in privacy and persists the
-// firmware value for the next start) and the heartbeat cache served by
-// /api/status.
+// state map (the firmware report can ADD a pause, but never clears the
+// operator's manual intent) and the heartbeat cache served by /api/status.
 func (a *App) seedHeartbeatFor(c camera.Camera) {
 	if !c.Enabled || c.ThinginoURL == "" || c.ThinginoAPIKey == "" {
 		return
@@ -606,10 +633,12 @@ func (a *App) seedHeartbeatFor(c camera.Camera) {
 		}
 		// Under the privacy op lock so this can't interleave with a manual
 		// toggle, and only if no toggle landed while the fetch was in flight
-		// (the reading would predate it). The firmware state is applied both
-		// ways — a camera that booted in privacy is paused, one whose privacy
-		// was turned off on the camera itself is resumed — and always combined
-		// with off-hours, so the engine never disagrees with the state map.
+		// (the reading would predate it).
+		//
+		// The firmware can ADD a pause (someone pressed the camera's button or
+		// used its app), but its "off" report must never clear the operator's
+		// manual pause: a stale/partial 200 or an old firmware would otherwise
+		// silently resume recording a camera the operator believes private.
 		mu := a.privacyOp(c.ID)
 		mu.Lock()
 		defer mu.Unlock()
@@ -618,21 +647,22 @@ func (a *App) seedHeartbeatFor(c camera.Camera) {
 			a.privacyMu.Unlock()
 			return
 		}
-		on := bool(hb.PrivacyEnabled)
-		a.privacy[c.ID] = on
+		firmwareOn := bool(hb.PrivacyEnabled)
+		effective := a.privacyManual[c.ID] || firmwareOn
+		a.privacy[c.ID] = effective
 		off := a.schedOff[c.ID]
 		a.privacyMu.Unlock()
+		if effective {
+			// Privacy (manual or firmware) stops transmission: an open talk
+			// session must not keep sending audio to the camera speaker.
+			a.CloseTalk(c.ID)
+		}
 		if e := a.heartbeatEngine(); e != nil {
-			e.SetPrivacy(c.ID, on || off)
+			e.SetPrivacy(c.ID, effective || off)
 		}
-		// Remember the firmware state too: it can be changed on the camera
-		// itself, and the next startup must start it parked if it is in
-		// privacy then.
-		if a.camStore != nil {
-			if err := a.camStore.SetPrivacyState(c.ID, on); err != nil {
-				slog.Warn("privacy state persist failed", "camera", c.ID, "err", err)
-			}
-		}
+		// Only the manual intent is persisted (cameras.privacy_on). Firmware
+		// privacy is re-read on the next heartbeat; persisting it would turn a
+		// temporary camera-side toggle into a sticky operator decision.
 	}()
 }
 
@@ -828,7 +858,7 @@ func (a *App) Handler() http.Handler {
 	// which Origins get credentials (none by default) — see cors.
 	// securityHeaders sets CSP/frame/HSTS on every response; noStoreAPI keeps
 	// API responses (tokens, camera credentials, media grants) out of caches.
-	return securityHeaders(accessLog(cors(noStoreAPI(mux), a.cfg.CORSOrigins()), a.proxyTrust))
+	return securityHeaders(accessLog(cors(noStoreAPI(limitRequestURI(mux)), a.cfg.CORSOrigins()), a.proxyTrust))
 }
 
 // --- response helpers ----------------------------------------------------
@@ -1506,7 +1536,18 @@ func (a *App) handlePTZRecalibrate(w http.ResponseWriter, r *http.Request) {
 // camera's privacy generation so an in-flight heartbeat drops its older
 // reading. Caller holds privacyMu (write).
 func (a *App) setManualPrivacyLocked(id string, on bool) {
+	if a.privacy == nil {
+		a.privacy = make(map[string]bool)
+	}
+	if a.privacyManual == nil {
+		a.privacyManual = make(map[string]bool)
+	}
 	a.privacy[id] = on
+	if on {
+		a.privacyManual[id] = true
+	} else {
+		delete(a.privacyManual, id)
+	}
 	if a.privacyGen == nil {
 		a.privacyGen = make(map[string]uint64)
 	}
@@ -1568,36 +1609,56 @@ func (a *App) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 	// below to stop recording and transmission.
 	hasThingino := cam.ThinginoURL != "" && cam.ThinginoAPIKey != ""
 	var body []byte
+	var firmwareErr error
 	if hasThingino {
-		// When enabling privacy, point the camera at its configured privacy
-		// position first (both coords default to -1 when unset, so >= 0 means
-		// set). moveAbsDegrees converts the stored degrees to firmware x/y at
-		// call time.
-		if enable && cam.PrivacyX >= 0 && cam.PrivacyY >= 0 {
-			if _, moveErr := a.moveAbsDegrees(cam, cam.PrivacyX, cam.PrivacyY); moveErr != nil {
-				thinginoError(w, moveErr)
+		if enable {
+			// Point the camera at its configured privacy position first (both
+			// coords default to -1 when unset). The blackout is attempted even
+			// if the move fails: the lens is the part that must close.
+			if cam.PrivacyX >= 0 && cam.PrivacyY >= 0 {
+				if _, moveErr := a.moveAbsDegrees(cam, cam.PrivacyX, cam.PrivacyY); moveErr != nil {
+					firmwareErr = moveErr
+				}
+			}
+			body, err = thingino.SetPrivacy(cam.ThinginoURL, cam.ThinginoAPIKey, true)
+			if err != nil && firmwareErr == nil {
+				firmwareErr = err
+			}
+		} else {
+			body, err = thingino.SetPrivacy(cam.ThinginoURL, cam.ThinginoAPIKey, false)
+			if err != nil {
+				// Fail closed: without confirmation that the lens is open,
+				// keep the camera paused (manual privacy stays on).
+				thinginoError(w, err)
 				return
 			}
-		}
-		body, err = thingino.SetPrivacy(cam.ThinginoURL, cam.ThinginoAPIKey, enable)
-		if err != nil {
-			thinginoError(w, err)
-			return
-		}
-		// When disabling privacy, return the camera to its home position.
-		if !enable && cam.HomeX >= 0 && cam.HomeY >= 0 {
-			if _, moveErr := a.moveAbsDegrees(cam, cam.HomeX, cam.HomeY); moveErr != nil {
-				thinginoError(w, moveErr)
-				return
+			// When disabling privacy, return the camera to its home position.
+			if cam.HomeX >= 0 && cam.HomeY >= 0 {
+				if _, moveErr := a.moveAbsDegrees(cam, cam.HomeX, cam.HomeY); moveErr != nil {
+					// The lens is already open but the move failed. Re-assert
+					// the blackout so the API's "privacy on" state and the
+					// physical camera agree, then report the failure.
+					if _, rerr := thingino.SetPrivacy(cam.ThinginoURL, cam.ThinginoAPIKey, true); rerr != nil {
+						slog.Warn("privacy: could not restore the lens blackout after a failed home move",
+							"camera", cam.ID, "err", rerr)
+					}
+					thinginoError(w, moveErr)
+					return
+				}
 			}
 		}
 	}
 
-	// Record the manual privacy intent, then apply the effective engine pause:
-	// privacy OR off-hours. The camera stays paused while it is outside its
-	// recording schedule even if the operator turns manual privacy off, and
-	// vice-versa. We already hold this camera's privacy op lock (above), which
-	// also serializes against the scheduler's reconcilePause.
+	// Privacy stops transmission, so an open talk session must not keep sending
+	// audio to the camera speaker after the operator pressed the button.
+	if enable {
+		a.CloseTalk(cam.ID)
+	}
+	// Apply the LOCAL state even when the firmware call failed while enabling:
+	// the NVR must stop recording/transmitting regardless of the camera's
+	// control channel. The manual intent is persisted so a restart stays
+	// parked. Disabling only reaches this point after the firmware confirmed
+	// the lens is open.
 	a.privacyMu.Lock()
 	a.setManualPrivacyLocked(cam.ID, enable)
 	off := a.schedOff[cam.ID]
@@ -1605,15 +1666,18 @@ func (a *App) handlePrivacy(w http.ResponseWriter, r *http.Request) {
 	if a.engine != nil {
 		a.engine.SetPrivacy(cam.ID, enable || off)
 	}
-	// Persist the manual intent so a restart can start this camera parked
-	// before the heartbeat reaches it. Best-effort: the toggle already took
-	// effect on the camera and the engine.
 	if a.camStore != nil {
 		if err := a.camStore.SetPrivacyState(cam.ID, enable); err != nil {
 			slog.Error("privacy state persist failed", "camera", cam.ID, "privacy", enable, "err", err)
 		}
 	}
 
+	if enable && firmwareErr != nil {
+		// Local privacy is applied, but the camera-side blackout/move failed.
+		// Report the partial failure instead of pretending it fully worked.
+		thinginoError(w, firmwareErr)
+		return
+	}
 	if body != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)

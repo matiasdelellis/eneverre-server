@@ -34,7 +34,7 @@ type crashReportRequest struct {
 // login), so it is size-capped and rate-limited per client IP. Reports live in
 // <data-dir>/crash-reports for 24h; the id is the only way to read one.
 func (a *App) handleCrashReport(w http.ResponseWriter, r *http.Request) {
-	if ok, wait := a.crashReportLimit.allow("ip:" + a.proxyTrust.clientIP(r)); !ok {
+	if ok, wait := a.crashReportLimit.allow("ip:" + throttleIP(a.proxyTrust.clientIP(r))); !ok {
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", int(wait.Seconds())+1))
 		httpError(w, http.StatusTooManyRequests, "Too many crash reports; try again later")
 		return

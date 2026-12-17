@@ -19,6 +19,39 @@ import (
 	"eneverre/internal/updates"
 )
 
+func TestAppUpdateFileRejectsWhenDownloadSlotsFull(t *testing.T) {
+	a, _ := withUpdatesApp(t, "")
+	a.apkSlots = make(chan struct{}, 1)
+	a.apkSlots <- struct{}{} // occupy the only slot
+
+	r := httptest.NewRequest(http.MethodGet, "/api/app/updates/tv/app.apk", nil)
+	r.SetPathValue("track", "tv")
+	r.SetPathValue("filename", "app.apk")
+	w := httptest.NewRecorder()
+	a.handleAppUpdateFile(w, r)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 when all download slots are busy", w.Code)
+	}
+	if w.Header().Get("Retry-After") == "" {
+		t.Fatal("503 must carry Retry-After")
+	}
+}
+
+func TestAppUpdateFileRejectsWhenPerIPSlotsFull(t *testing.T) {
+	a, _ := withUpdatesApp(t, "")
+	a.apkPerIP = map[string]int{throttleIP("192.0.2.7"): maxAPKDownloadsPerIP}
+
+	r := httptest.NewRequest(http.MethodGet, "/api/app/updates/tv/app.apk", nil)
+	r.RemoteAddr = "192.0.2.7:40000"
+	r.SetPathValue("track", "tv")
+	r.SetPathValue("filename", "app.apk")
+	w := httptest.NewRecorder()
+	a.handleAppUpdateFile(w, r)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 when this address already has %d downloads", w.Code, maxAPKDownloadsPerIP)
+	}
+}
+
 // withUpdatesApp builds an App backed by an updates.Registry rooted at a
 // temp dir, with an optional publish token. Other App fields are zero (no
 // DB, no cameras, no static fs) — these tests only exercise the update

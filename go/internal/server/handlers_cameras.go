@@ -16,7 +16,6 @@ import (
 	"eneverre/internal/backchannel"
 	"eneverre/internal/camera"
 	"eneverre/internal/discovery"
-	"eneverre/internal/events"
 	"eneverre/internal/media"
 	"eneverre/internal/mediaauth"
 	"eneverre/internal/thingino"
@@ -320,6 +319,7 @@ func (a *App) dropCameraState(id string) {
 	a.bumpCamConfigGen(id)
 	a.privacyMu.Lock()
 	delete(a.privacy, id)
+	delete(a.privacyManual, id)
 	delete(a.schedOff, id)
 	a.privacyMu.Unlock()
 	a.talkCodecsMu.Lock()
@@ -376,12 +376,15 @@ func (a *App) handleUpdateCamera(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cam := s.Camera()
+	// The backchannel/source may have changed (or the camera may be disabled);
+	// an open talk session against the old config must not survive the edit.
+	a.CloseTalk(id)
 	// Hold the privacy op lock across the reconfigure so a concurrent toggle
 	// can't land between reading the old state and restoring it below.
 	pmu := a.privacyOp(id)
 	pmu.Lock()
 	a.privacyMu.RLock()
-	wasPrivate := a.privacy[id]
+	wasPrivate := a.privacyManual[id]
 	a.privacyMu.RUnlock()
 	// Apply live: the engine has no in-place update, so tear the old pipeline
 	// down (finalizing its segment) and start fresh with the new config.
@@ -439,7 +442,8 @@ func (a *App) handleDeleteCamera(w http.ResponseWriter, r *http.Request) {
 	// Serialize against other camera create/update/delete (see camMutateMu).
 	a.camMutateMu.Lock()
 	defer a.camMutateMu.Unlock()
-	switch err := a.camStore.Delete(id); {
+	eventCount, err := a.camStore.DeleteCascade(id)
+	switch {
 	case errors.Is(err, camera.ErrNotFound):
 		httpError(w, http.StatusNotFound, "camera not found")
 		return
@@ -448,6 +452,8 @@ func (a *App) handleDeleteCamera(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusInternalServerError, "could not delete camera")
 		return
 	}
+	// The camera is gone; do not leave a talk session sending audio to it.
+	a.CloseTalk(id)
 
 	if a.engine != nil {
 		a.engine.RemoveCamera(id)
@@ -457,14 +463,9 @@ func (a *App) handleDeleteCamera(w http.ResponseWriter, r *http.Request) {
 		// it. Runs in the background; the camera is gone either way.
 		a.engine.PurgeCameraRecordings(id)
 	}
-	if n, err := events.DeleteCamera(a.db, id); err != nil {
-		slog.Warn("delete camera: events cleanup failed", "id", id, "err", err)
-	} else if n > 0 {
-		slog.Info("delete camera: events removed", "id", id, "count", n)
+	if eventCount > 0 {
+		slog.Info("delete camera: events removed", "id", id, "count", eventCount)
 	}
-	// Drop stale ACL rows so a future camera with the same id does not inherit
-	// access grants from the deleted one.
-	_, _ = a.db.Exec("DELETE FROM camera_acl WHERE camera_id = ?", id)
 	a.removeCamera(id)
 	a.dropCameraState(id)
 

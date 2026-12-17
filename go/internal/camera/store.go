@@ -239,11 +239,50 @@ func (st *Store) Delete(id string) error {
 	return nil
 }
 
-// PrivacyStates returns the persisted runtime privacy flag for every camera
-// that is currently paused. It is state, not configuration: the server writes
-// it on each manual toggle and heartbeat reading, and main seeds the engine
-// with it before Start so a camera that was in privacy never connects during
-// the startup heartbeat window.
+// DeleteCascade removes a camera and the rows scoped to it — its camera ACL
+// grants and motion events — in one transaction. Recorded segments are not
+// touched (the server purges them separately, as a background job). Returns
+// the number of event rows deleted, or ErrNotFound when the camera is absent.
+func (st *Store) DeleteCascade(id string) (int64, error) {
+	tx, err := st.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.Exec(`DELETE FROM cameras WHERE id = ?`, id)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		return 0, ErrNotFound
+	}
+	if _, err := tx.Exec(`DELETE FROM camera_acl WHERE camera_id = ?`, id); err != nil {
+		return 0, err
+	}
+	ev, err := tx.Exec(`DELETE FROM events WHERE camera_id = ?`, id)
+	if err != nil {
+		return 0, err
+	}
+	events, err := ev.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return events, nil
+}
+
+// PrivacyStates returns the persisted manual privacy intent for every camera
+// whose operator paused it. It is state, not configuration: the server writes
+// it on each manual toggle (the firmware's own privacy report is re-read by the
+// heartbeat and is never persisted), and main seeds the engine with it before
+// Start so a manually paused camera never connects during the startup window.
 func (st *Store) PrivacyStates() (map[string]bool, error) {
 	rows, err := st.db.Query(`SELECT id FROM cameras WHERE privacy_on = 1`)
 	if err != nil {
@@ -261,7 +300,7 @@ func (st *Store) PrivacyStates() (map[string]bool, error) {
 	return out, rows.Err()
 }
 
-// SetPrivacyState persists one camera's runtime privacy flag. Callers treat a
+// SetPrivacyState persists one camera's manual privacy intent. Callers treat a
 // failure as best-effort: a DB error must not undo a toggle that already took
 // effect on the engine and the camera.
 func (st *Store) SetPrivacyState(id string, on bool) error {

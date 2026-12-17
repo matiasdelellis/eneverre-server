@@ -623,6 +623,9 @@ func SanitizeBuildFilename(name string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("invalid build filename: empty")
 	}
+	if len(name) > 255 {
+		return "", fmt.Errorf("invalid build filename: too long")
+	}
 	if strings.ContainsAny(name, `/\`) || strings.Contains(name, "\x00") {
 		return "", fmt.Errorf("invalid build filename: %q", name)
 	}

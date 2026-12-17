@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"eneverre/internal/updates"
 )
@@ -460,7 +461,73 @@ func isMaxBytesErr(err error) bool {
 // the URL is matched against the manifest — anything else is a 404, which
 // keeps the endpoint useful (only the current build is fetchable) and
 // prevents fingerprinting the disk contents.
+// apkDownloadWriteTimeout bounds one write to a downloading client: a
+// half-open socket otherwise pins the handler (and its file descriptor) until
+// TCP gives up.
+const apkDownloadWriteTimeout = 30 * time.Second
+
+// apkDownloadTotalTimeout bounds a whole artifact download. A client trickling
+// a few bytes per write still gets a finite session.
+const apkDownloadTotalTimeout = 30 * time.Minute
+
+// maxAPKDownloadsPerIP is intentionally small: two devices in one household
+// can update at once, but a single source cannot occupy every global slot.
+const maxAPKDownloadsPerIP = 2
+
+// downloadWriter refreshes the connection write deadline before every write
+// and never extends it past hardDeadline. Unlike clearing the server's
+// WriteTimeout outright, a stalled reader is cut off instead of holding the
+// goroutine/FD indefinitely.
+type downloadWriter struct {
+	w            io.Writer
+	rc           *http.ResponseController
+	hardDeadline time.Time
+}
+
+func (d *downloadWriter) Write(p []byte) (int, error) {
+	deadline := time.Now().Add(apkDownloadWriteTimeout)
+	if deadline.After(d.hardDeadline) {
+		deadline = d.hardDeadline
+	}
+	_ = d.rc.SetWriteDeadline(deadline)
+	return d.w.Write(p)
+}
+
 func (a *App) handleAppUpdateFile(w http.ResponseWriter, r *http.Request) {
+	// Public and potentially 100 MB: cap concurrent downloads so a slow-reader
+	// flood cannot exhaust sockets/FDs, and cap one source so it cannot take
+	// every global slot. Hand-built test Apps leave both unset ("no limit").
+	if a.apkPerIP != nil {
+		ip := throttleIP(a.proxyTrust.clientIP(r))
+		a.apkMu.Lock()
+		if a.apkPerIP[ip] >= maxAPKDownloadsPerIP {
+			a.apkMu.Unlock()
+			w.Header().Set("Retry-After", "5")
+			httpError(w, http.StatusServiceUnavailable, "Too many concurrent downloads from this address; try again later")
+			return
+		}
+		a.apkPerIP[ip]++
+		a.apkMu.Unlock()
+		defer func() {
+			a.apkMu.Lock()
+			if n := a.apkPerIP[ip] - 1; n > 0 {
+				a.apkPerIP[ip] = n
+			} else {
+				delete(a.apkPerIP, ip)
+			}
+			a.apkMu.Unlock()
+		}()
+	}
+	if a.apkSlots != nil {
+		select {
+		case a.apkSlots <- struct{}{}:
+			defer func() { <-a.apkSlots }()
+		default:
+			w.Header().Set("Retry-After", "5")
+			httpError(w, http.StatusServiceUnavailable, "Too many concurrent downloads; try again later")
+			return
+		}
+	}
 	track := r.PathValue("track")
 	if !validTrack(track) {
 		httpError(w, http.StatusBadRequest, "Invalid track name: "+track)
@@ -523,10 +590,13 @@ func (a *App) handleAppUpdateFile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.FormatInt(fi.Size(), 10))
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	// A 100MB+ build on a slow link takes well over the global WriteTimeout
-	// (30s); the response size is bounded by the file on disk.
-	clearWriteDeadline(w, "build download")
+	// (30s). Replace the global deadline with a per-write one plus a hard
+	// total, so a stalled/half-open reader is still dropped.
+	rc := http.NewResponseController(w)
+	hardDeadline := time.Now().Add(apkDownloadTotalTimeout)
+	_ = rc.SetWriteDeadline(hardDeadline)
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, f)
+	_, _ = io.Copy(&downloadWriter{w: w, rc: rc, hardDeadline: hardDeadline}, f)
 }
 
 // publicURLForRequest derives an "http(s)://host[:port]" string from the
@@ -586,7 +656,7 @@ func (a *App) requirePublishAuth(w http.ResponseWriter, r *http.Request) bool {
 	expected := a.cfg.UpdatesPublishToken()
 	if expected == "" {
 		slog.Warn("updates publish denied",
-			"path", r.URL.Path,
+			"path", logPath(r.URL.Path),
 			"ip", a.proxyTrust.clientIP(r),
 			"reason", "publish_token not configured on server",
 		)
@@ -597,7 +667,7 @@ func (a *App) requirePublishAuth(w http.ResponseWriter, r *http.Request) bool {
 	got := bearerToken(r.Header.Get("Authorization"))
 	if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(expected)) != 1 {
 		slog.Warn("updates publish denied",
-			"path", r.URL.Path,
+			"path", logPath(r.URL.Path),
 			"ip", a.proxyTrust.clientIP(r),
 			"reason", "missing or invalid publish_token",
 		)

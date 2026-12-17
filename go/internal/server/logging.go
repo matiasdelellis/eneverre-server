@@ -111,12 +111,19 @@ func accessLog(next http.Handler, trust *proxyTrust) http.Handler {
 // completes (whoever polls it first after approval gets the session token).
 const devicePollPrefix = "/api/auth/device/"
 
-// logPath returns the request path with credentials in it masked.
+// logPath returns the request path with credentials in it masked and the
+// result bounded: the path is attacker-controlled (up to the request-line
+// limit), and an unbounded log field lets any client flood the journal.
 func logPath(p string) string {
 	if code, ok := strings.CutPrefix(p, devicePollPrefix); ok && code != "" && code != "verify" {
 		return devicePollPrefix + "{device_code}"
 	}
-	return p
+	// The crash-report id is the only capability that can read the report;
+	// keep it out of the access log like the device code.
+	if id, ok := strings.CutPrefix(p, "/api/crash/"); ok && id != "" {
+		return "/api/crash/{id}"
+	}
+	return truncateForLog(p, 512)
 }
 
 // secretQueryParams are query parameters that carry credentials: the talk
@@ -142,7 +149,7 @@ func logQuery(q url.Values) string {
 			q[k] = []string{"REDACTED"}
 		}
 	}
-	return q.Encode()
+	return truncateForLog(q.Encode(), 512)
 }
 
 // proxyTrust resolves the client IP for logging: X-Forwarded-For / X-Real-IP

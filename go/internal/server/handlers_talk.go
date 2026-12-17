@@ -114,11 +114,17 @@ func talkToken(r *http.Request) string {
 // during Dial is skipped.
 func (a *App) CloseAllTalk() {
 	a.talkMu.Lock()
+	if a.talkToken == nil {
+		a.talkToken = make(map[string]uint64)
+	}
 	sessions := make([]*backchannel.Session, 0, len(a.talk))
 	for id, s := range a.talk {
 		if s != nil {
 			sessions = append(sessions, s)
 		}
+		// Invalidate any in-flight reservation (nil placeholder) too: its
+		// handler will close the session it is dialing instead of installing it.
+		a.talkToken[id]++
 		delete(a.talk, id)
 	}
 	a.talkMu.Unlock()
@@ -126,6 +132,26 @@ func (a *App) CloseAllTalk() {
 	// ~200ms for TEARDOWN) and the handler's release() also takes talkMu.
 	for _, s := range sessions {
 		s.Close()
+	}
+}
+
+// CloseTalk tears down the push-to-talk session for one camera and invalidates
+// an in-flight reservation. Called when the camera is paused (privacy or
+// schedule), disabled, updated or deleted, so an already-open session cannot
+// keep sending audio to a camera that should not be receiving it.
+func (a *App) CloseTalk(camID string) {
+	a.talkMu.Lock()
+	if a.talkToken == nil {
+		a.talkToken = make(map[string]uint64)
+	}
+	sess, ok := a.talk[camID]
+	if ok {
+		delete(a.talk, camID)
+		a.talkToken[camID]++ // an in-flight Dial must not install itself
+	}
+	a.talkMu.Unlock()
+	if sess != nil {
+		sess.Close()
 	}
 }
 
@@ -180,22 +206,42 @@ func (a *App) handleTalk(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusConflict, "camera is disabled")
 		return
 	}
+	if a.cameraPaused(cam.ID) {
+		httpError(w, http.StatusConflict, "camera is paused")
+		return
+	}
+	// Any update/delete bumps the config generation; a Dial that started
+	// before it must not install a session against the old URL.
+	cfgGen := a.camConfigGen(cam.ID)
 
 	// Reserve the single talk slot for this camera before the (relatively slow)
 	// RTSP setup, so two concurrent clients can never both open a backchannel to
-	// it. A nil placeholder marks the reservation until Dial replaces it.
+	// it. A nil placeholder marks the reservation until Dial replaces it; the
+	// per-camera token lets CloseTalk invalidate this reservation without
+	// deleting a newer client's.
 	a.talkMu.Lock()
+	if a.talk == nil {
+		a.talk = make(map[string]*backchannel.Session)
+	}
+	if a.talkToken == nil {
+		a.talkToken = make(map[string]uint64)
+	}
 	if _, busy := a.talk[cam.ID]; busy {
 		a.talkMu.Unlock()
 		httpError(w, http.StatusConflict, "An active talk session already exists for this camera")
 		return
 	}
+	a.talkToken[cam.ID]++
+	token := a.talkToken[cam.ID]
 	a.talk[cam.ID] = nil
 	a.talkMu.Unlock()
 
 	release := func() {
 		a.talkMu.Lock()
-		delete(a.talk, cam.ID)
+		if a.talkToken[cam.ID] == token {
+			delete(a.talk, cam.ID)
+			delete(a.talkToken, cam.ID)
+		}
 		a.talkMu.Unlock()
 	}
 
@@ -265,9 +311,24 @@ func (a *App) handleTalk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The camera may have been paused, updated or deleted while Dial was in
+	// flight. CloseTalk bumps the token in that case; never install the
+	// session (and never delete a newer reservation in release).
+	stillCurrent := false
 	a.talkMu.Lock()
-	a.talk[cam.ID] = sess
+	if a.talkToken[cam.ID] == token {
+		a.talk[cam.ID] = sess
+		stillCurrent = true
+	}
 	a.talkMu.Unlock()
+	if !stillCurrent || a.camConfigGen(cam.ID) != cfgGen || a.cameraPaused(cam.ID) {
+		sess.Close()
+		release()
+		conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		_ = conn.WriteMessage(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseTryAgainLater, "camera unavailable"))
+		return
+	}
 
 	defer func() {
 		sess.Close()

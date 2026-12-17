@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestProxyTrustClientIP(t *testing.T) {
@@ -131,6 +132,9 @@ func TestAccessLogRedaction(t *testing.T) {
 	if got := logPath("/api/cameras"); got != "/api/cameras" {
 		t.Errorf("logPath(other) = %q", got)
 	}
+	if got := logPath("/api/crash/abcDEF1234567890"); got != "/api/crash/{id}" {
+		t.Errorf("logPath(crash) = %q", got)
+	}
 	q, _ := url.ParseQuery("token=s3cret&start=10&Refresh_Token=x&user=streamuser&pass=streampass&sig=abc123&usercode=DEADBEEF")
 	got := logQuery(q)
 	if strings.Contains(got, "s3cret") || strings.Contains(got, "=x") ||
@@ -140,6 +144,40 @@ func TestAccessLogRedaction(t *testing.T) {
 	}
 	if !strings.Contains(got, "start=10") {
 		t.Errorf("logQuery dropped a harmless param: %q", got)
+	}
+}
+
+func TestLogFieldsAreBounded(t *testing.T) {
+	longPath := "/" + strings.Repeat("a", 10_000)
+	if got := logPath(longPath); len(got) > 520 || !strings.HasSuffix(got, "...") {
+		t.Errorf("logPath not bounded: len=%d suffix=%q", len(got), got[len(got)-4:])
+	}
+	q, _ := url.ParseQuery("x=" + strings.Repeat("b", 10_000))
+	if got := logQuery(q); len(got) > 520 || !strings.HasSuffix(got, "...") {
+		t.Errorf("logQuery not bounded: len=%d", len(got))
+	}
+	// A multi-byte rune must not be split at the cut.
+	got := truncateForLog(strings.Repeat("é", 100), 5)
+	if !utf8.ValidString(got) {
+		t.Errorf("truncateForLog split a rune: %q", got)
+	}
+}
+
+func TestLimitRequestURI(t *testing.T) {
+	h := limitRequestURI(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+strings.Repeat("a", maxRequestURIBytes), nil))
+	if w.Code != http.StatusRequestURITooLong {
+		t.Fatalf("long URI = %d, want 414", w.Code)
+	}
+
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/cameras", nil))
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("normal URI = %d, want 204", w.Code)
 	}
 }
 

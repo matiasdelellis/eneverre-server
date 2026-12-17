@@ -121,9 +121,6 @@ func (a *App) evaluateCamera(cam camera.Camera, byID map[string]schedule.Schedul
 // concurrent manual privacy toggle (handlePrivacy), and reads both flags under
 // privacyMu so it always applies the freshest combination.
 func (a *App) applyPause(id string) {
-	if a.engine == nil {
-		return
-	}
 	mu := a.privacyOp(id)
 	mu.Lock()
 	defer mu.Unlock()
@@ -131,7 +128,14 @@ func (a *App) applyPause(id string) {
 	manual := a.privacy[id]
 	off := a.schedOff[id]
 	a.privacyMu.RUnlock()
-	a.engine.SetPrivacy(id, manual || off)
+	if manual || off {
+		// The schedule and privacy both stop transmission; close an open
+		// talk session so it can't keep sending audio into the camera.
+		a.CloseTalk(id)
+	}
+	if a.engine != nil {
+		a.engine.SetPrivacy(id, manual || off)
+	}
 }
 
 // scheduleExists reports whether a schedule id is usable as a camera's

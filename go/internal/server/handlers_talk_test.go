@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"eneverre/internal/backchannel"
+	"eneverre/internal/camera"
 )
 
 // TestCloseAllTalkClearsPlaceholders checks that shutdown teardown skips the
@@ -20,6 +21,59 @@ func TestCloseAllTalkClearsPlaceholders(t *testing.T) {
 	a.CloseAllTalk()
 	if len(a.talk) != 0 {
 		t.Fatalf("talk map not cleared: %d entries left", len(a.talk))
+	}
+}
+
+func TestCloseTalkInvalidatesReservation(t *testing.T) {
+	a := &App{
+		talk:      map[string]*backchannel.Session{"cam1": nil},
+		talkToken: map[string]uint64{"cam1": 7},
+	}
+	a.CloseTalk("cam1")
+	if _, ok := a.talk["cam1"]; ok {
+		t.Fatal("talk slot survived CloseTalk")
+	}
+	if got := a.talkToken["cam1"]; got != 8 {
+		t.Fatalf("reservation token = %d, want 8 (in-flight Dial must be invalidated)", got)
+	}
+	// A handler that started before the close must not delete a newer slot.
+	a.talk["cam1"] = nil
+	a.talkToken["cam1"] = 9
+	a.CloseTalk("missing") // no-op for another camera
+	if got := a.talkToken["cam1"]; got != 9 {
+		t.Fatalf("unrelated CloseTalk bumped cam1 token to %d", got)
+	}
+}
+
+func TestPrivacyClosesTalk(t *testing.T) {
+	a := withUsersApp(t)
+	insertUser(t, a.db, "admin", "pw", "admin")
+	a.camStore = camera.NewStore(a.db)
+	cam, err := a.camStore.Create(camera.Spec{
+		ID: "cam1", Name: "Cam", Source: "rtsp://example.invalid/x",
+		Record: true, MSE: true, Relay: true, Privacy: true,
+		Width: 16, Height: 9, Enabled: true,
+		HomeX: -1, HomeY: -1, PrivacyX: -1, PrivacyY: -1,
+	}, time.Now().Unix())
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	a.cameras = []camera.Camera{cam}
+	a.privacy = map[string]bool{}
+	a.talk = map[string]*backchannel.Session{"cam1": nil}
+	a.talkToken = map[string]uint64{"cam1": 3}
+
+	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, adminRequest(t, a, http.MethodPost,
+		"/api/camera/cam1/privacy?enable=true", "admin", "pw", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("privacy enable = %d: %s", w.Code, w.Body.String())
+	}
+	if _, ok := a.talk["cam1"]; ok {
+		t.Fatal("talk slot survived privacy enable")
+	}
+	if got := a.talkToken["cam1"]; got != 4 {
+		t.Fatalf("talk token = %d, want 4 (in-flight reservation invalidated)", got)
 	}
 }
 

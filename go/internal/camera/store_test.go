@@ -40,6 +40,46 @@ func sampleSpec() Spec {
 	}
 }
 
+func TestDeleteCascadeRemovesACLAndEvents(t *testing.T) {
+	db := testDB(t)
+	st := NewStore(db)
+	if _, err := st.Create(sampleSpec(), 1); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := db.Exec("INSERT INTO camera_acl (username, camera_id) VALUES ('bob', 'frente')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(
+		"INSERT INTO events (camera_id, start_ts, end_ts, type, created_at) VALUES ('frente', 10, 20, 'motion', 10)",
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := st.DeleteCascade("frente")
+	if err != nil {
+		t.Fatalf("DeleteCascade: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("deleted events = %d, want 1", n)
+	}
+	for _, q := range []string{
+		"SELECT COUNT(*) FROM cameras WHERE id='frente'",
+		"SELECT COUNT(*) FROM camera_acl WHERE camera_id='frente'",
+		"SELECT COUNT(*) FROM events WHERE camera_id='frente'",
+	} {
+		var got int
+		if err := db.QueryRow(q).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != 0 {
+			t.Errorf("%s = %d, want 0", q, got)
+		}
+	}
+	if _, err := st.DeleteCascade("frente"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("second DeleteCascade = %v, want ErrNotFound", err)
+	}
+}
+
 func TestStoreCreateGetDelete(t *testing.T) {
 	st := NewStore(testDB(t))
 

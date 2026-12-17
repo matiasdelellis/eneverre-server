@@ -193,10 +193,10 @@ func main() {
 	if err != nil {
 		fatal("load cameras failed", "err", err)
 	}
-	// Persisted runtime privacy: applied to the engine before it starts, so a
-	// camera that was paused when the server stopped does not connect during
-	// the startup heartbeat window. The heartbeat refreshes the state (both
-	// directions) once it reaches the camera.
+	// Persisted manual privacy: applied to the engine before it starts, so a
+	// camera an operator paused does not connect during the startup heartbeat
+	// window. The heartbeat can add a firmware-reported pause later, but never
+	// clears this manual intent.
 	privacyStates, err := camStore.PrivacyStates()
 	if err != nil {
 		fatal("load privacy state failed", "err", err)
@@ -347,6 +347,10 @@ func main() {
 		ReadTimeout:       cfg.ServerReadTimeout(),
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
+		// The default is 1 MiB. API clients need far less; a 64 KiB cap keeps
+		// an unauthenticated peer from turning a request into a large memory
+		// and log write (the request line shares this budget).
+		MaxHeaderBytes: 64 << 10,
 	}
 
 	// cleanup finalizes and indexes each camera's in-progress fMP4 segment (via
