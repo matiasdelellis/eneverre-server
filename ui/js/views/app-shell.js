@@ -1,4 +1,3 @@
-import { $ } from "../util/dom.js";
 import {
   get, set, remove, sessionGet, sessionSet, sessionRemove,
   loadJson, saveJson,
@@ -6,51 +5,27 @@ import {
 } from "../util/storage.js";
 import { api, token, setOnUnauthorized, invalidateSession } from "../api.js";
 import { clearThumbCache } from "../util/thumb-cache.js";
-import { t } from "../i18n.js";
 import {
-  getState, setViewMode as setViewModeState, setWallFilter,
-  setSidebarCollapsed, setOverlay, resetOnLogout, on,
+  getState, setWallFilter, setOverlay, resetOnLogout, on,
 } from "../state.js";
-import { camerasState } from "./cameras.svelte.js";
-import { schedulesState } from "./schedules.svelte.js";
 import { sidebarState } from "./sidebar.svelte.js";
 import { deviceAuthState } from "./device-auth.svelte.js";
 import { appState } from "../state.svelte.js";
 import { closeUserMenu, refreshUserMenu } from "../ui/user-menu.js";
 import { finishBoot, showLogin } from "./login.js";
-import { hidePtzModal, updatePtzModal } from "./ptz.js";
+import { hidePtzModal } from "./ptz.js";
 import { disarm } from "./talk.js";
-import { can } from "../util/role.js";
+import { setViewMode } from "./view-mode.js";
+import { closeSidebarDrawer, isMobileViewport, syncSidebarWidthVar } from "./sidebar-chrome.js";
+import { enterUsersView, exitUsersView } from "./users.js";
+import { enterCamerasView, exitCamerasView } from "./cameras.js";
+import { enterStatusView, exitStatusView, startDiskAlertPolling, stopDiskAlertPolling } from "./status.js";
+import { hideDeviceAuth, showDeviceAuth } from "./device-auth.js";
+import { resetSidebar } from "./sidebar.js";
+import { destroyWall, gridLayout, loadWall, resetWall } from "./wall.js";
+import { setPreservedPbState, teardownPlaybackTimeline } from "./playback.js";
 
 const PB_DEFAULT_INTERVAL = 6 * 60 * 60 * 1000; // timeline window: 6 hours
-
-// Label for the overlay "back" buttons (Users / Cameras). They reveal the
-// main app in whatever mode it was left in, so the label names that mode —
-// "Back to Live" or "Back to Playback". Set on each entry into an overlay.
-export function backLabel() {
-  const mode = getState().viewMode === "playback" ? "view.playback" : "view.live";
-  return t("nav.back", { view: t(mode) });
-}
-
-export function setViewMode(mode) {
-  // Roles without playback never enter that mode, even from a restored URL
-  // or the old persisted session value.
-  if (mode === "playback" && !can("playback")) mode = "live";
-  setViewModeState(mode);
-  sessionSet(VIEW_KEY, mode);
-  $("#wall").hidden = mode !== "live" && mode !== "playback";
-  $("#playback-bar").hidden = mode !== "playback";
-  // The Live/Playback tabs are ViewTabs.svelte: it subscribes to the
-  // "viewMode" event emitted by setViewModeState() and paints its own active
-  // class / aria-selected / role visibility.
-  if (mode === "live" || mode === "playback") {
-    // Lazy-load wall.js to avoid the wall <-> app-shell import cycle.
-    import("./wall.js").then((wall) => {
-      wall.loadWall(mode);
-      updatePtzModal();
-    });
-  }
-}
 
 export async function logout(silent = false) {
   const t = token();
@@ -64,23 +39,6 @@ export async function logout(silent = false) {
   remove(TOKEN_KEY);
   remove(REFRESH_KEY);
   remove(USER_KEY);
-  const [
-    { destroyWall, resetWall },
-    { teardownPlaybackTimeline },
-    { exitUsersView },
-    { exitCamerasView },
-    { exitStatusView, stopDiskAlertPolling },
-    { hideDeviceAuth },
-    { resetSidebar },
-  ] = await Promise.all([
-    import("./wall.js"),
-    import("./playback.js"),
-    import("./users.js"),
-    import("./cameras.js"),
-    import("./status.js"),
-    import("./device-auth.js"),
-    import("./sidebar.js"),
-  ]);
   destroyWall();
   resetWall();
   teardownPlaybackTimeline();
@@ -179,15 +137,13 @@ function parseUrlState() {
   return { view, filter, t };
 }
 
-async function applyUrlState(state) {
+function applyUrlState(state) {
   // Applying is guarded so the resulting wallFilter/viewMode/overlay events
   // don't push a new history entry — the URL already reflects this state
   // (it's either the address the user opened or the entry popstate restored).
   applyingUrl = true;
   try {
     if (state.t != null) {
-      // Lazy import to avoid cycle (playback imports from app-shell for setViewMode).
-      const { setPreservedPbState } = await import("./playback.js");
       setPreservedPbState({
         selectedMsec: state.t * 1000,
         intervalMsec: PB_DEFAULT_INTERVAL,
@@ -272,28 +228,19 @@ let prevOverlay = null;
 
 function openOverlayPanel(name) {
   if (name === "account" || name === "users") {
-    const mode = name === "account" ? "account" : "manage";
-    return import("./users.js").then(({ enterUsersView }) => enterUsersView(mode));
-  }
-  if (name === "cameras") {
-    return import("./cameras.js").then(({ enterCamerasView }) => enterCamerasView());
-  }
-  if (name === "status") {
-    return import("./status.js").then(({ enterStatusView }) => enterStatusView());
+    enterUsersView(name === "account" ? "account" : "manage");
+  } else if (name === "cameras") {
+    enterCamerasView();
+  } else if (name === "status") {
+    enterStatusView();
   }
   return Promise.resolve();
 }
 
 function closeOverlayPanel(name) {
-  if (name === "account" || name === "users") {
-    return import("./users.js").then(({ exitUsersView }) => exitUsersView());
-  }
-  if (name === "cameras") {
-    return import("./cameras.js").then(({ exitCamerasView }) => exitCamerasView());
-  }
-  if (name === "status") {
-    return import("./status.js").then(({ exitStatusView }) => exitStatusView());
-  }
+  if (name === "account" || name === "users") exitUsersView();
+  else if (name === "cameras") exitCamerasView();
+  else if (name === "status") exitStatusView();
   return Promise.resolve();
 }
 
@@ -326,7 +273,6 @@ export async function showApp() {
   const pending = sessionGet(USERCODE_KEY);
   const pendingName = sessionGet(USERCODE_NAME_KEY);
   const fromUrl = parseUsercode();
-  const { showDeviceAuth } = await import("./device-auth.js");
   if (fromUrl) {
     const fromUrlName = parseDeviceNameFromUrl();
     sessionSet(USERCODE_KEY, fromUrl);
@@ -340,9 +286,8 @@ export async function showApp() {
     return;
   }
   // Low-disk banner: admins get a background poll of /api/status that shows
-  // a persistent banner while the recording volume is low. Lazy import keeps
-  // status.js (which imports from this module) out of a static cycle.
-  import("./status.js").then(({ startDiskAlertPolling }) => startDiskAlertPolling());
+  // a persistent banner while the recording volume is low.
+  startDiskAlertPolling();
   // ViewTabs mounted before login and therefore could not read the role. This
   // event tells it the app (and the user) is ready, even when setViewMode()
   // below is a no-op because the mode did not change.
@@ -360,66 +305,6 @@ export async function showApp() {
     applyingUrl = false;
     writeUrl(false);
   }
-}
-
-export function isMobileViewport() {
-  return window.matchMedia && window.matchMedia("(max-width: 900px)").matches;
-}
-
-// Sidebar chrome (collapsed icon rail / mobile drawer) lives in the reactive
-// sidebarState and Shell.svelte renders the classes and scrim. The helpers keep
-// the root CSS variable used by positioning (e.g. the PTZ FAB) in sync.
-function syncSidebarWidthVar() {
-  const mobile = isMobileViewport();
-  const collapsed = mobile ? false : sidebarState.collapsed;
-  document.documentElement.style.setProperty(
-    "--sidebar-w",
-    mobile ? "0px" : (collapsed ? "52px" : "280px"),
-  );
-}
-
-export function openSidebarDrawer() {
-  if (isMobileViewport()) {
-    // "collapsed" is the desktop icon-rail layout; on mobile the drawer is
-    // the full list, so open the drawer instead.
-    sidebarState.collapsed = false;
-    sidebarState.drawerOpen = true;
-  } else {
-    sidebarState.drawerOpen = false;
-    sidebarState.collapsed = true;
-  }
-  syncSidebarWidthVar();
-}
-
-export function closeSidebarDrawer() {
-  sidebarState.drawerOpen = false;
-  sidebarState.collapsed = false;
-  syncSidebarWidthVar();
-}
-
-export function toggleSidebarCollapsed() {
-  const next = !getState().sidebarCollapsed;
-  setSidebarCollapsed(next); // persists to localStorage + emits state event
-  sidebarState.drawerOpen = false;
-  sidebarState.collapsed = next;
-  syncSidebarWidthVar();
-}
-
-export function toggleSidebarDrawer(force) {
-  if (force === true) { openSidebarDrawer(); return; }
-  if (force === false) { closeSidebarDrawer(); return; }
-  const open = isMobileViewport() ? sidebarState.drawerOpen : sidebarState.collapsed;
-  if (open) closeSidebarDrawer();
-  else openSidebarDrawer();
-}
-
-// closeOverlayViews closes the camera wizard / schedules manager so a
-// full-screen overlay never stacks a modal on top of another panel. The
-// overlays themselves are conditionally rendered by OverlayHost from the
-// reactive appState.overlay mirror, switched by onOverlayChange().
-export function closeOverlayViews() {
-  camerasState.wizard.open = false;
-  schedulesState.open = false;
 }
 
 function initDeepLinks() {
@@ -445,13 +330,12 @@ function initResizeObserver() {
   if (typeof ResizeObserver === "undefined") return;
   const ca = document.getElementById("content-area");
   if (!ca) return;
-  new ResizeObserver(async () => {
+  new ResizeObserver(() => {
     if (!["live", "playback"].includes(getState().viewMode)) return;
     const wall = document.getElementById("wall");
     if (!wall) return;
     const tiles = wall.querySelectorAll(".wall-tile");
     if (!tiles.length) return;
-    const { gridLayout } = await import("./wall.js");
     const { cols, tilePct } = gridLayout(tiles.length);
     wall.style.setProperty("--cols", cols);
     wall.style.setProperty("--tile-w", `${tilePct}%`);

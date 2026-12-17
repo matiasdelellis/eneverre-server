@@ -3,7 +3,7 @@
   import { can } from "../js/util/role.js";
   import { getState, on } from "../js/state.js";
   import { t } from "../js/i18n.js";
-  import { setViewMode } from "../js/views/app-shell.js";
+  import { setViewMode } from "../js/views/view-mode.js";
 
   let mode = $state(getState().viewMode);
   let canPlayback = $state(can("playback"));

@@ -1,6 +1,6 @@
 import { setWallFilter, getState, on } from "../state.js";
 import { fetchCameras, apiFetch } from "../api.js";
-import { isMobileViewport, closeSidebarDrawer } from "./app-shell.js";
+import { isMobileViewport, closeSidebarDrawer } from "./sidebar-chrome.js";
 import { getCachedThumb, setCachedThumb, deleteCachedThumb } from "../util/thumb-cache.js";
 import { setCamStatus } from "../ui/cam-status.js";
 import { camStatuses } from "../ui/cam-status.svelte.js";

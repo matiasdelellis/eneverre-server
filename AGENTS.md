@@ -827,9 +827,14 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   directly to the exported actions in `playback.js`; on mount it also owns
   the timeline canvas pointer/wheel/hover wiring (`setupPlaybackCanvas`) and
   playback keyboard shortcuts (`initPlaybackKeys`), each with cleanup.
-  `UserMenu.svelte` owns its action wiring directly (account/users/cameras/
-  status overlays, help and logout) instead of registering DOM listeners from
-  the controllers. `Toaster.svelte` renders `toasts`; `toast.js` is the
+  `view-mode.js` owns `setViewMode()`/`backLabel()` and broadcasts `showView`
+  (wall/PTZ subscribe, avoiding a view-mode <-> wall import cycle);
+  `sidebar-chrome.js` owns the sidebar collapse/drawer helpers and
+  `overlay-actions.js` closes stacked wizard/schedule modals;
+  `tile-bridge.js` lets `playback.js` call live-tile ops registered by
+  `wall.js` without a static cycle. `UserMenu.svelte` owns its action wiring
+  directly (account/users/cameras/status overlays, help and logout) instead of
+  registering DOM listeners from the controllers. `Toaster.svelte` renders `toasts`; `toast.js` is the
   compatibility wrapper.
   `DialogHost.svelte` renders `dialogState`; `dialog.js` keeps the unchanged
   promise API (`alertModal`/`confirmModal`/`promptModal`).

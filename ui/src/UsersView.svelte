@@ -7,7 +7,7 @@
   import { trapFocus } from "../js/util/focus-trap.js";
   import { icon } from "../js/ui/icons.js";
   import { setOverlay } from "../js/state.js";
-  import { backLabel } from "../js/views/app-shell.js";
+  import { backLabel } from "../js/views/view-mode.js";
   import GlobalTopbarControls from "./GlobalTopbarControls.svelte";
   import PasswordInput from "./PasswordInput.svelte";
   import {

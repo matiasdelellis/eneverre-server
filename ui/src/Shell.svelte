@@ -20,7 +20,7 @@
     closeSidebarDrawer,
     openSidebarDrawer,
     toggleSidebarCollapsed,
-  } from "../js/views/app-shell.js";
+  } from "../js/views/sidebar-chrome.js";
 
   let talkTitle = $derived(talkState.armed ? t("talk.disable") : t("talk.enable"));
   let privacyTitle = $derived(ptzState.privacyOn ? t("privacy.on") : t("privacy.enable"));

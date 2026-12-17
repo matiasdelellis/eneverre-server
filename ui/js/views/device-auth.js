@@ -2,6 +2,7 @@ import { sessionGet, sessionRemove, VIEW_KEY } from "../util/storage.js";
 import { api } from "../api.js";
 import { t } from "../i18n.js";
 import { setOverlay } from "../state.js";
+import { setViewMode } from "./view-mode.js";
 import { deviceAuthState } from "./device-auth.svelte.js";
 
 const EXPIRY_MS = 5 * 60 * 1000;
@@ -16,8 +17,7 @@ function clearDeviceAuthTimer() {
   }
 }
 
-async function setViewModeAfterDeviceAuth() {
-  const { setViewMode } = await import("./app-shell.js");
+function setViewModeAfterDeviceAuth() {
   const saved = sessionGet(VIEW_KEY);
   setViewMode(saved === "playback" ? "playback" : "live");
 }
@@ -72,9 +72,9 @@ function finishDeviceAuth(message, kind = "ok") {
   deviceAuthState.busy = false;
   deviceAuthState.done = true;
   if (kind === "ok") {
-    setTimeout(async () => {
+    setTimeout(() => {
       hideDeviceAuth();
-      await setViewModeAfterDeviceAuth();
+      setViewModeAfterDeviceAuth();
     }, 1500);
   }
 }
@@ -105,7 +105,7 @@ export function approveDeviceAuth() {
   verifyDevice(code);
 }
 
-export async function denyDeviceAuth() {
+export function denyDeviceAuth() {
   hideDeviceAuth();
-  await setViewModeAfterDeviceAuth();
+  setViewModeAfterDeviceAuth();
 }

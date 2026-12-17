@@ -3,7 +3,7 @@ import { api } from "../api.js";
 import { blankToNull, displayName } from "../util/format.js";
 import { confirmModal, promptModal } from "../ui/dialog.js";
 import { refreshUserMenu } from "../ui/user-menu.js";
-import { closeOverlayViews } from "./app-shell.js";
+import { closeOverlayViews } from "./overlay-actions.js";
 import { t } from "../i18n.js";
 import { usersState } from "./users.svelte.js";
 

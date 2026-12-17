@@ -3,7 +3,7 @@ import {
 } from "../api.js";
 import { getState } from "../state.js";
 import { confirmModal } from "../ui/dialog.js";
-import { closeOverlayViews } from "./app-shell.js";
+import { closeOverlayViews } from "./overlay-actions.js";
 import { loadSidebar, invalidateSidebar } from "./sidebar.js";
 import { loadWall } from "./wall.js";
 import { openSchedules } from "./schedules.js";

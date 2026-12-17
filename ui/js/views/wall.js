@@ -1,7 +1,22 @@
 import { $, $$ } from "../util/dom.js";
 import { tick } from "svelte";
 import { getState, setWallFilter, on, emit } from "../state.js";
-import { setViewMode } from "./app-shell.js";
+import { setViewMode } from "./view-mode.js";
+import { registerTileOps } from "./tile-bridge.js";
+import {
+  buildPlaybackTimeline,
+  captureTimelineState,
+  claimPlaybackLoad,
+  downloadClip,
+  getLoadGen,
+  getTimeline,
+  resumePlayback,
+  setTilePlaybackLoading,
+  showVodNoRecording,
+  startVodPlayback,
+  suspendPlayback,
+  teardownPlaybackTimeline,
+} from "./playback.js";
 import { fetchCameras, token, apiFetch } from "../api.js";
 import { getCachedThumb } from "../util/thumb-cache.js";
 import { loadSidebar, updateSidebarActive, publishLiveThumb } from "./sidebar.js";
@@ -242,7 +257,6 @@ export async function tileAction(cam, tile, act) {
       if (tile.dataset.mode === "live") {
         endMsec = Date.now();
       } else {
-        const { getTimeline } = await import("./playback.js");
         const tl = getTimeline();
         endMsec = tl ? tl.getCurrent() : Date.now();
       }
@@ -260,7 +274,6 @@ export async function tileAction(cam, tile, act) {
       }
       ui.clipState = "saving";
       try {
-        const { downloadClip } = await import("./playback.js");
         await downloadClip(cam.id, startedAt, durationSec);
       } catch (err) {
         console.warn("clip download failed", err);
@@ -281,7 +294,6 @@ export async function tileAction(cam, tile, act) {
       if (mode === "live") {
         startMsec = Date.now();
       } else {
-        const { getTimeline } = await import("./playback.js");
         const tl = getTimeline();
         startMsec = tl ? tl.getCurrent() : Date.now();
       }
@@ -518,7 +530,6 @@ async function applyPlayback(filtered) {
   // the caller itself because teardown ran between the capture and the
   // comparison, so applyPlayback always returned early after the first
   // call and the wall was never populated.
-  const { claimPlaybackLoad, teardownPlaybackTimeline, buildPlaybackTimeline, setTilePlaybackLoading, showVodNoRecording, startVodPlayback, getLoadGen } = await import("./playback.js");
   const myLoadGen = claimPlaybackLoad();
   teardownPlaybackTimeline();
   const tl = await buildPlaybackTimeline(filtered);
@@ -630,7 +641,6 @@ export async function loadWall(mode = "live") {
     await applyPlayback(filtered);
     updateSidebarActive();
   } else {
-    const { teardownPlaybackTimeline } = await import("./playback.js");
     if (myGen !== wallLoadGen) return; // a newer loadWall superseded us
     teardownPlaybackTimeline();
     // WallView.svelte paints the tiles; media is attached after the render.
@@ -679,26 +689,20 @@ export function initWall() {
   // background pollers keep running off Date.now(), so the cursor would drift
   // minutes ahead of the (paused) frames while hidden. playback.js's
   // suspend/resume freeze those and re-anchor on show.
-  document.addEventListener("visibilitychange", async () => {
+  document.addEventListener("visibilitychange", () => {
     if (!isWallLike()) return;
     const { viewMode } = getState();
-    const pb = viewMode === "playback" ? await import("./playback.js") : null;
-    // Act on the state as it is now, not as it was when the event fired: the
-    // import can resolve after the tab flipped again or the view changed, and
-    // every step below is idempotent, so re-reading document.hidden is enough
-    // to keep a hide/show/hide burst from leaving streams running hidden.
-    if (!isWallLike() || getState().viewMode !== viewMode) return;
     if (document.hidden) {
-      if (pb) {
-        pb.suspendPlayback();
+      if (viewMode === "playback") {
+        suspendPlayback();
         pauseLiveHandles(); // live-edge tiles in playback stream too
       } else {
         pauseWall();
       }
       return;
     }
-    if (pb) {
-      pb.resumePlayback();
+    if (viewMode === "playback") {
+      resumePlayback();
       resumeLiveHandles();
     } else {
       resumeWall();
@@ -709,13 +713,23 @@ export function initWall() {
     fetchCameras().catch(() => {});
   });
 
+  // Mode changes (ViewTabs, URL restore, logout->login) emit "showView" even
+  // when the mode is unchanged; load the wall and refresh the PTZ panel.
+  on("showView", (mode) => {
+    if (mode === "live" || mode === "playback") loadWall(mode);
+  });
+
+  // Privacy toggles reload the live wall so the tile flips immediately.
+  on("privacyChanged", () => {
+    if (getState().viewMode === "live") loadWall("live");
+  });
+
   // Reload the wall (or just refresh the sidebar highlight) when the
   // wall filter changes. In playback we need to preserve the cursor
   // state across the rebuild, so capture it before reloading.
   on("wallFilter", async () => {
     const { viewMode } = getState();
     if (viewMode === "live" || viewMode === "playback") {
-      const { captureTimelineState } = await import("./playback.js");
       captureTimelineState();
       await loadWall(viewMode);
     } else {
@@ -733,7 +747,6 @@ export function initWall() {
     if (!token()) return;
     const { viewMode } = getState();
     if (viewMode === "live" || viewMode === "playback") {
-      const { captureTimelineState } = await import("./playback.js");
       captureTimelineState();
       await loadWall(viewMode);
     }
@@ -768,3 +781,7 @@ export function initWall() {
     }
   });
 }
+
+// playback.js reaches back into the live-tile lifecycle through this bridge
+// instead of importing wall.js (which imports playback.js statically).
+registerTileOps({ setTileMode, tileMuted, stopTileLive });

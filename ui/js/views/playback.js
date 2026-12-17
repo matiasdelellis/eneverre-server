@@ -4,7 +4,7 @@ import { getState } from "../state.js";
 import { toast } from "../ui/toast.js";
 import { Timeline } from "../../timeline.js";
 import { t, getLang } from "../i18n.js";
-import { setTileMode, tileMuted, stopTileLive } from "./wall.js";
+import { setTileMode, tileMuted, stopTileLive } from "./tile-bridge.js";
 import { playbackBarState } from "./playback.svelte.js";
 import {
   clearTileOverlay,
@@ -1417,6 +1417,9 @@ export function initPlaybackKeys() {
       e.preventDefault();
       const stepMs = e.shiftKey ? 60_000 : 10_000;
       seekPlaybackBy(e.key === "ArrowLeft" ? -stepMs : stepMs);
+    } else if (e.key === "+" || e.key === "-") {
+      e.preventDefault();
+      zoomTimeline(e.key === "+" ? -1 : 1);
     } else if (e.key === "," || e.key === ".") {
       // Frame-step backward / forward. Only meaningful while paused.
       e.preventDefault();

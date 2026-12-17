@@ -1,8 +1,9 @@
-import { getState, setLastPtzCam, on } from "../state.js";
+import { getState, setLastPtzCam, on, emit } from "../state.js";
 import { api, fetchCameras, invalidateCameras } from "../api.js";
 import { alertModal } from "../ui/dialog.js";
 import { t } from "../i18n.js";
 import { can } from "../util/role.js";
+import { setSidebarPrivacy } from "./sidebar.js";
 import { ptzState } from "./ptz.svelte.js";
 
 // Per-click pan/tilt step, in degrees. The old STEP=50 was firmware-native
@@ -159,13 +160,9 @@ async function togglePrivacy(cam) {
   cam.privacy = next;
   invalidateCameras();
   syncPrivacyButton();
-  import("./sidebar.js")
-    .then(({ setSidebarPrivacy }) => setSidebarPrivacy(cam.id, next))
-    .catch(() => {});
-  const { viewMode } = getState();
-  if (viewMode === "live") {
-    import("./wall.js").then(({ loadWall }) => loadWall("live")).catch(() => {});
-  }
+  setSidebarPrivacy(cam.id, next);
+  // wall.js subscribes to privacyChanged and reloads the live wall.
+  emit("privacyChanged", cam.id);
 }
 
 function initPtzKeyboard() {
@@ -201,18 +198,7 @@ function initPtzKeyboard() {
     const tgt = e.target;
     if (tgt && (tgt.tagName === "INPUT" || tgt.tagName === "TEXTAREA" || tgt.tagName === "SELECT" || tgt.isContentEditable)) return;
 
-    // Playback mode: + / - zoom timeline. preventDefault synchronously (before
-    // the dynamic import resolves) so the key never triggers a browser default.
-    if (viewMode === "playback") {
-      if (e.key !== "+" && e.key !== "-") return;
-      e.preventDefault();
-      const { getTimeline } = await import("./playback.js");
-      const tl = getTimeline();
-      if (!tl) return;
-      if (e.key === "+") tl.increaseInterval();
-      else tl.decreaseInterval();
-      return;
-    }
+    // Playback mode + / - timeline zoom is handled in playback.js.
 
     // Live mode + single cam + PTZ capable: arrow keys move PTZ. Same public
     // unit (degrees) as the dpad, same per-press step. Holding the key fires
@@ -247,4 +233,5 @@ export function initPtz() {
   // a different cam in the sidebar) or after the wall re-renders its tiles.
   on("wallFilter", () => updatePtzModal());
   on("wallRendered", () => updatePtzModal());
+  on("showView", () => updatePtzModal());
 }

@@ -4,7 +4,7 @@
 
 import { loadJson, USER_KEY } from "../util/storage.js";
 import { fetchStatus } from "../api.js";
-import { closeOverlayViews } from "./app-shell.js";
+import { closeOverlayViews } from "./overlay-actions.js";
 import { getState, setOverlay } from "../state.js";
 import { t } from "../i18n.js";
 import { statusState, diskAlertState } from "./status.svelte.js";
