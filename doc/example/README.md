@@ -245,7 +245,9 @@ are ANDed, so a camera can opt out but never opt back in.
 ;transport        = auto       ; auto | tcp | udp
 ;udp_read_buffer_size  = 0     ; OS socket buffer for RTSP UDP input (0 = OS default)
 ;udp_write_buffer_size = 0     ; OS socket buffer for RTSP UDP relay output (0 = default)
-;gap_message      = NO RECORDING  ; caption burned into gap-fill black frames
+;gap_message      = NO RECORDING  ; caption burned into gap-fill black frames; {start}/{end}/{date} per gap
+;gap_time_format  = 2006-01-02 15:04:05  ; Go layout for gap {start}/{end} placeholders
+;gap_timezone     = utc            ; utc | local (gap placeholder times)
 ;no_video_message = NO VIDEO      ; caption over audio recorded without video
 ;dts_from_pts     = true          ; video DTS = PTS until the stream shows B-frames
 ```
@@ -332,8 +334,13 @@ overridable per camera:
    re-reads `/api/cameras`; for remote clients use a VPN/TLS tunnel because
    the relay itself is plain RTSP over TCP.
  * **gap_message:** Caption burned into the gap-fill black frames served for
-   uncovered ranges. UTF-8 is fine; changing it regenerates the cached asset.
-   Default `NO RECORDING`.
+   uncovered ranges. UTF-8 is fine. `{start}` and `{end}` expand once per gap
+   using `gap_time_format` and `gap_timezone`; `{date}` is the gap start's date
+   (`2006-01-02`). Without placeholders the same cached static frame is reused;
+   with them each gap gets its own frame/cache entry. Default `NO RECORDING`.
+ * **gap_time_format / gap_timezone:** Go time layout (default
+   `2006-01-02 15:04:05`) and `utc` (default) or `local` timezone used for the
+   gap time placeholders.
  * **no_video_message:** Caption of the placeholder frame played over audio
    the camera recorded while its video was down (HLS playback and `/get`).
    Default `NO VIDEO`.

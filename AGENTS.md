@@ -40,8 +40,9 @@ embedded media engine adds `gortsplib` (RTSP client) + `mediacommon` (fMP4) +
   this before touching anything under `internal/media/` or
   `handlers_live.go` / `handlers_playback.go`.
 - [`doc/PLANS/GAPFILL-DYNAMIC.md`](doc/PLANS/GAPFILL-DYNAMIC.md) — the
-  design for a date/time-stamped gap-fill caption (currently a static
-  message).
+  design for a date/time-stamped gap-fill caption: per-gap `{start}`/`{end}`/
+  `{date}` placeholders are implemented; the advancing `{clock}` mode remains
+  planned.
 - [`doc/PLANS/TALK-AUDIO-QUALITY.md`](doc/PLANS/TALK-AUDIO-QUALITY.md) —
   talk audio-quality work: all planned items done (G.711 latency cap,
   client-side AAC silence warm-up + no server settle, AAC drop-oldest, AAC
@@ -388,8 +389,10 @@ All code lives under `go/` (module `eneverre`).
   - `playback` — VOD muxer: `HandleGet` (`/get`, with gap fill),
     `HandleHLSPlaylist` / `HandleHLSInit` / `HandleHLSSegment` (CMAF VOD
     playlist with `EXT-X-DISCONTINUITY` at coverage gaps), plus a gap-fill
-    helper that generates a black "NO RECORDING" frame via ffmpeg, caches
-    it to `<cache_dir>/gapfill/<WxH>-<msghash>.h264` and reuses it across
+    helper that generates a black frame via ffmpeg captioned with
+    `gap_message` (`{start}`/`{end}`/`{date}` expand per gap using
+    `gap_time_format`/`gap_timezone`), caches each distinct resolution+message
+    to `<cache_dir>/gapfill/<WxH>-<msghash>.h264` and reuses it across
     restarts. The re-muxing is codec-agnostic, but the black frame is
     H264-only: H265 clips are truncated at gaps instead. Spans of a segment
     with audio but no video get a "NO VIDEO" frame the same way (`videoFill`,

@@ -468,23 +468,34 @@ via `[media] gap_message`, UTF-8 ok) occupying the real gap time, so the clip
 always spans the full requested window and it is obvious there was no recording
 (vs. looking trimmed).
 
+`gap_message` may include time placeholders substituted **once per gap**:
+`{start}` and `{end}` use `[media] gap_time_format` (Go reference-time layout,
+default `2006-01-02 15:04:05`) and `[media] gap_timezone` (`utc` default, or
+`local`), while `{date}` is the gap start's calendar date (`2006-01-02`). For
+example `gap_message = NO RECORDING\n{start} -> {end}` makes each gap's filler
+frame carry its actual missing range. A message with no placeholder keeps the
+single static cached frame; expanded per-gap messages are cached under their own
+message hash.
+
 - The spliced black frame has a different SPS than the recording, so the clip
   is emitted as **avc3** (H264 parameter sets in-band) — the decoder reads the
   SPS from the bitstream and switches at the gap boundary. Recordings already
   carry in-band SPS in every keyframe. **Players must support avc3**; mainstream
   ones (VLC, browsers, QuickTime, anything ffmpeg-based) do.
-- The black frame is generated once per resolution+message (via ffmpeg) and
-  **persisted** to `<cache_dir>/gapfill/<WxH>-<msghash>.h264` (a few KB each),
-  so it is reused across restarts instead of regenerating; changing
-  `gap_message` regenerates it (new hash). `cache_dir` is configurable (default
-  `<record_dir>/../cache`). If ffmpeg is unavailable and nothing is cached, the
-  engine falls back to the legacy behavior (truncate at the gap).
+- Each distinct expanded caption is generated once per resolution+message (via
+  ffmpeg) and **persisted** to `<cache_dir>/gapfill/<WxH>-<msghash>.h264` (a few
+  KB each), so it is reused across restarts instead of regenerating; changing
+  `gap_message` or the gap's times produces a new hash/key. `cache_dir` is
+  configurable (default `<record_dir>/../cache`). If ffmpeg is unavailable and
+  nothing is cached, the engine falls back to the legacy behavior (truncate at
+  the gap).
 - `fill_gaps=false` forces the legacy gapless output (avc1, truncated at the
   first gap).
 - **H265 recordings are always truncated at gaps** (the black filler is H264-only,
   so it can't be spliced into an HEVC clip); the footage is otherwise unaffected.
-- Making the caption carry the gap's date/time (a running clock or the gap's
-  time range) is scoped in [`doc/PLANS/GAPFILL-DYNAMIC.md`](PLANS/GAPFILL-DYNAMIC.md).
+- The per-gap date/time placeholders above are implemented; an advancing
+  running clock (`{clock}`) remains scoped in
+  [`doc/PLANS/GAPFILL-DYNAMIC.md`](PLANS/GAPFILL-DYNAMIC.md).
 - Audio: there are no audio samples during the gap; the last pre-gap audio
   frame's presentation is stretched over it (a brief blip then silence). Video
   is black throughout.

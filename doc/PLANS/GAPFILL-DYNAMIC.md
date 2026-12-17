@@ -1,10 +1,11 @@
 # Dynamic gap-fill plan (date/time in the "no recording" frame)
 
-Status: **planned, not implemented.** Today the gap-fill in downloads (`/get`)
-splices a **static** black frame captioned with a fixed message
-(`[media] gap_message`, default `NO RECORDING`). This document plans making the
-fill carry the **date/time of the missing recording** (e.g. the gap's time
-range, or a running clock).
+Status: **phase 1 implemented; running clock deferred.** The gap-fill in
+downloads (`/get`) now supports `{start}`, `{end}` and `{date}` placeholders in
+`[media] gap_message`, expanded once per gap with `gap_time_format` (Go layout)
+and `gap_timezone` (`utc`/`local`). A static message keeps the single cached
+frame; a dynamic message gets one frame/cache entry per gap. The `{clock}`
+running-clock mode and `gap_clock_max` remain planned.
 
 See [`doc/MEDIA.md`](MEDIA.md) for how gap-fill works today.
 
@@ -30,10 +31,11 @@ Backwards-compatible; the message content auto-selects the mode:
 | `NO RECORDING\n{clock}` | **running clock** | clip per gap (N frames) | not cacheable |
 
 Placeholders:
-- `{start}`, `{end}`, `{date}` — substituted **once** with the gap's times → a
-  static per-gap frame (repeated to fill, like today).
+- `{start}`, `{end}` — substituted **once** with the gap's times formatted by
+  `gap_time_format` / `gap_timezone`; `{date}` is the gap start's calendar date
+  (`2006-01-02`) → a static per-gap frame (repeated to fill, like today).
 - `{clock}` — a clock that **advances** through the gap → requires a generated
-  clip (one frame per tick), not a repeated single frame.
+  clip (one frame per tick), not a repeated single frame (not implemented).
 
 ## Changes by component
 
@@ -61,10 +63,10 @@ Placeholders:
 ## Caching
 
 - **No placeholder** → still cached (cheap, current behavior).
-- **Per-gap frame** → 1 frame per gap; optionally cache per-gap
-  (key = `streamID` + `segNumber` of the boundary + resolution + format) so a
-  re-download of the same gap reuses it. The configurable `cache_dir` already
-  exists.
+- **Per-gap frame** (implemented) → 1 frame per gap, cached through the same
+  resolution+message-hash path (`<WxH>-<crc32(expanded message)>.h264`) so a
+  re-download of the same gap/message reuses it across restarts. The in-memory
+  map also keys by resolution+message hash.
 - **Running clock** → not cacheable (unique timestamps); ffmpeg runs per gap per
   download.
 
@@ -87,12 +89,14 @@ Placeholders:
 ## Work phases
 
 1. **Placeholder parser + `{start}/{end}/{date}` substitution** (per-gap frame).
-   Low effort, reuses `ffmpegBlackFrame`. Verifiable: `/get` across a gap shows
-   the gap's timestamps burned in.
+   **Done** (`expandGapMessage` in `gapfill.go`, lazy per-gap resolution in
+   `seekAndMux`, tests in `gapfill_test.go`). `{date}` is the calendar date of
+   the gap start (`2006-01-02`); `{start}`/`{end}` use `gap_time_format`.
 2. **`{clock}` running-clock mode** + `gap_clock_max` degradation for long gaps.
-   Medium effort (new clip-generation function).
+   Medium effort (new clip-generation function). **Deferred.**
 3. **Config** `gap_time_format` / `gap_timezone` / `gap_clock_max` + docs
-   (openapi.yaml, MEDIA.md).
+   (openapi.yaml, MEDIA.md). **Phase-1 keys done**; `gap_clock_max` pending
+   with phase 2.
 
 ## Recommendation
 

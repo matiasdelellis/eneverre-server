@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,46 @@ import (
 // gapFillCacheSubdir is the subfolder, under the configured cache dir, where the
 // generated black-frame assets are persisted (one Annex-B .h264 per resolution).
 const gapFillCacheSubdir = "gapfill"
+
+// Defaults for the gap-message time placeholders. UTC matches the RFC3339
+// timestamps exposed by the recording API and index.
+const defaultGapTimeFormat = "2006-01-02 15:04:05"
+
+// gapTimeLocation resolves the configured gap_timezone. Anything other than
+// "local" (case-insensitive) uses UTC, the safe default for an API whose
+// timestamps are UTC.
+func gapTimeLocation(name string) *time.Location {
+	if strings.EqualFold(strings.TrimSpace(name), "local") {
+		return time.Local
+	}
+	return time.UTC
+}
+
+// expandGapMessage substitutes the wall-clock gap boundaries into a
+// gap_message template once per gap:
+//
+//	{start} -> gap start formatted with gap_time_format
+//	{end}   -> gap end formatted with gap_time_format
+//	{date}  -> calendar date of the gap start (2006-01-02)
+//
+// Messages without placeholders pass through unchanged, preserving the static
+// cached-frame behavior. Unknown braces are left untouched.
+func expandGapMessage(message string, gapStart, gapEnd time.Time, layout, timezone string) string {
+	if !strings.Contains(message, "{") {
+		return message
+	}
+	loc := gapTimeLocation(timezone)
+	if strings.TrimSpace(layout) == "" {
+		layout = defaultGapTimeFormat
+	}
+	startLocal := gapStart.In(loc)
+	endLocal := gapEnd.In(loc)
+	return strings.NewReplacer(
+		"{start}", startLocal.Format(layout),
+		"{end}", endLocal.Format(layout),
+		"{date}", startLocal.Format("2006-01-02"),
+	).Replace(message)
+}
 
 // Gap filling: when a download (/get) spans a coverage gap, instead of stopping
 // at the gap (which makes the clip look trimmed), we splice in a black
@@ -131,8 +172,9 @@ func buildBlackFrame(cacheDir, key, message string, width, height int) ([]byte, 
 // ffmpegBlackFrame generates a single black IDR frame (Annex-B) at the given
 // resolution via ffmpeg, captioned with `message` (centered). High profile
 // keeps it broadly decodable. The caption is passed via a temp file
-// (drawtext textfile=) so any characters — accents, quotes, colons — work
-// without filtergraph escaping. An empty message yields a plain black frame.
+// (drawtext textfile=) so any characters — accents, quotes, colons, newlines
+// from expanded gap time placeholders — work without filtergraph escaping. An
+// empty message yields a plain black frame.
 func ffmpegBlackFrame(message string, width, height int) ([]byte, error) {
 	fontSize := height / 12
 	if fontSize < 12 {

@@ -8,6 +8,12 @@ All notable changes to Eneverre are documented here. Versions follow
 
 ### Added
 
+- **Gap-fill captions can show the missing range's date/time.** `[media]
+  gap_message` supports `{start}`, `{end}` and `{date}` placeholders expanded
+  once per gap using `gap_time_format` (Go layout) and `gap_timezone` (`utc`
+  default or `local`); a static caption keeps the single cached frame, while
+  dynamic captions cache one frame per gap under the existing resolution+hash
+  cache.
 - **Push-to-talk encodes G.722 and AAC-LC on the server.** A PCM client (the
   web UI, or Android without on-device AAC) no longer falls back to 8 kHz G.711
   whenever the camera advertises a wideband backchannel: `Dial` auto-selects

@@ -38,7 +38,7 @@ func (ww *writerWrapper) Write(p []byte) (int, error) {
 // and the stream is emitted as avc3 (see muxerFMP4.useAVC3). Spans inside a
 // segment where the camera sent audio but no video get a "no video" frame the
 // same way (see videoFill).
-func seekAndMux(segments []index.Segment, start time.Time, duration time.Duration, m muxer, fillGaps bool, cacheDir, gapMessage, noVideoMessage string) error {
+func seekAndMux(segments []index.Segment, start time.Time, duration time.Duration, m muxer, fillGaps bool, cacheDir, gapMessage, noVideoMessage, gapTimeFormat, gapTimeZone string) error {
 	f, err := os.Open(segments[0].Fpath)
 	if err != nil {
 		return err
@@ -53,30 +53,33 @@ func seekAndMux(segments []index.Segment, start time.Time, duration time.Duratio
 	m.writeInit(&fmp4.Init{Tracks: firstInit.Tracks})
 
 	// Resolve the black-frame filler for the video track (best effort; if it
-	// fails we fall back to truncating at gaps).
-	var blackPayload []byte
+	// fails we fall back to truncating at gaps). The payload is resolved lazily
+	// per gap because {start}/{end}/{date} placeholders make each gap's caption
+	// unique; a static caption still hits the payload cache after the first gap.
 	var vID int
 	var vTS uint32
+	var videoW, videoH int
 	var hasVideo bool
 	for _, t := range firstInit.Tracks {
-		if _, ok := t.Codec.(*mcodecs.H264); ok {
+		if h264, ok := t.Codec.(*mcodecs.H264); ok {
 			vID = t.ID
 			vTS = t.TimeScale
 			hasVideo = true
+			videoW, videoH, _ = spsDimensions(h264.SPS)
 			break
 		}
 	}
-	if fillGaps && hasVideo {
-		for _, t := range firstInit.Tracks {
-			if h264, ok := t.Codec.(*mcodecs.H264); ok {
-				if w, h, ok := spsDimensions(h264.SPS); ok {
-					if p, gerr := blackFramePayload(cacheDir, gapMessage, w, h); gerr == nil {
-						blackPayload = p
-					}
-				}
-				break
-			}
+	writeGap := func(wallStart, wallEnd time.Time, gapStart, gapEnd time.Duration, vID int, vTS uint32) bool {
+		if !fillGaps || !hasVideo || videoW <= 0 || videoH <= 0 {
+			return false
 		}
+		message := expandGapMessage(gapMessage, wallStart, wallEnd, gapTimeFormat, gapTimeZone)
+		payload, err := blackFramePayload(cacheDir, message, videoW, videoH)
+		if err != nil {
+			return false
+		}
+		writeBlackGap(m, vID, vTS, payload, gapStart, gapEnd)
+		return true
 	}
 
 	// Placeholder for the spans inside a segment that have audio but no video.
@@ -94,8 +97,9 @@ func seekAndMux(segments []index.Segment, start time.Time, duration time.Duratio
 
 	// Leading gap: the requested window starts before the first available
 	// segment. Fill [0, startOffset] with black so the clip isn't front-trimmed.
-	if fillGaps && blackPayload != nil && startOffset > 0 {
-		writeBlackGap(m, vID, vTS, blackPayload, 0, min(startOffset, duration))
+	if fillGaps && hasVideo && startOffset > 0 {
+		gapEnd := min(startOffset, duration)
+		writeGap(start, start.Add(gapEnd), 0, gapEnd, vID, vTS)
 	}
 
 	segDur, err := muxParts(f, startOffset, duration, firstInit.Tracks, m, noVideo.at(startOffset))
@@ -139,15 +143,13 @@ func seekAndMux(segments []index.Segment, start time.Time, duration time.Duratio
 		concat := segmentCanBeConcatenated(prevInit, segmentEnd, init, seg.Start)
 		if !concat {
 			// gap (or a new stream session with the same tracks)
-			if blackPayload == nil {
-				return segmentEnd, prevInit, true, nil // no filler: stop here (legacy behavior)
-			}
-			gapStart := segmentEnd.Sub(start)
 			gapEnd := seg.Start.Sub(start)
 			if gapEnd > duration {
 				gapEnd = duration
 			}
-			writeBlackGap(m, vID, vTS, blackPayload, gapStart, gapEnd)
+			if !writeGap(segmentEnd, seg.Start, segmentEnd.Sub(start), gapEnd, vID, vTS) {
+				return segmentEnd, prevInit, true, nil // no filler: stop here (legacy behavior)
+			}
 			if gapEnd >= duration {
 				return start.Add(duration), prevInit, true, nil // window already filled to the end
 			}
@@ -182,9 +184,9 @@ func seekAndMux(segments []index.Segment, start time.Time, duration time.Duratio
 
 	// Trailing gap: the window extends past the last available footage. Fill
 	// [segmentEnd, duration] with black so the clip spans the full window.
-	if fillGaps && blackPayload != nil {
+	if fillGaps && hasVideo {
 		if tail := segmentEnd.Sub(start); tail < duration {
-			writeBlackGap(m, vID, vTS, blackPayload, tail, duration)
+			writeGap(segmentEnd, start.Add(duration), tail, duration, vID, vTS)
 		}
 	}
 
@@ -212,8 +214,14 @@ type Handler struct {
 	// CacheDir is where generated assets (gap-fill black frames) are persisted,
 	// under a per-purpose subfolder. Empty disables the on-disk cache.
 	CacheDir string
-	// GapMessage is the caption burned into the gap-fill black frame.
+	// GapMessage is the caption burned into the gap-fill black frame. It may
+	// contain {start}, {end} and {date} placeholders expanded per gap.
 	GapMessage string
+	// GapTimeFormat is the Go time layout for {start}/{end} (default
+	// "2006-01-02 15:04:05").
+	GapTimeFormat string
+	// GapTimeZone is "utc" (default) or "local" for the placeholder times.
+	GapTimeZone string
 	// NoVideoMessage is the caption of the frame filling the spans where a
 	// camera recorded audio but no video.
 	NoVideoMessage string
@@ -264,7 +272,7 @@ func (h *Handler) HandleGet(w http.ResponseWriter, r *http.Request) {
 	ww := &writerWrapper{w: w}
 	m := &muxerFMP4{w: ww, useAVC3: fillGaps}
 
-	if err := seekAndMux(segments, start, duration, m, fillGaps, h.CacheDir, h.GapMessage, h.NoVideoMessage); err != nil {
+	if err := seekAndMux(segments, start, duration, m, fillGaps, h.CacheDir, h.GapMessage, h.NoVideoMessage, h.GapTimeFormat, h.GapTimeZone); err != nil {
 		if !ww.written {
 			if errors.Is(err, errNoSamples) {
 				http.Error(w, err.Error(), http.StatusNotFound)

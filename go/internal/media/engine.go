@@ -68,7 +68,9 @@ type Options struct {
 	RecordDir       string        // base directory recordings live under
 	IndexPath       string        // SQLite index file (default <RecordDir>/index.db)
 	CacheDir        string        // generated-asset cache (gap-fill frames); default <RecordDir>/../cache
-	GapMessage      string        // caption burned into gap-fill black frames (default "NO RECORDING")
+	GapMessage      string        // caption burned into gap-fill black frames; {start}/{end}/{date} expand per gap (default "NO RECORDING")
+	GapTimeFormat   string        // Go time layout for gap placeholder {start}/{end} (default "2006-01-02 15:04:05")
+	GapTimeZone     string        // "utc" (default) or "local" for gap placeholder times
 	NoVideoMessage  string        // caption over audio recorded without video (default "NO VIDEO")
 	DTSFromPTS      bool          // video DTS = PTS until the stream reorders frames (default true; see recorder.Recorder.DTSFromPTS)
 	RecordPath      string        // segment path pattern (default <RecordDir>/%path/%Y-%m-%d/%H/<time>)
@@ -131,6 +133,8 @@ func OptionsFromSection(sec config.Section, dataDir string) Options {
 	o.IndexPath = sec.Get("index_path", filepath.Join(recordDir, "index.db"))
 	o.CacheDir = sec.Get("cache_dir", filepath.Join(filepath.Dir(recordDir), "cache"))
 	o.GapMessage = sec.Get("gap_message", "NO RECORDING")
+	o.GapTimeFormat = sec.Get("gap_time_format", "2006-01-02 15:04:05")
+	o.GapTimeZone = sec.Get("gap_timezone", "utc")
 	o.NoVideoMessage = sec.Get("no_video_message", "NO VIDEO")
 	o.DTSFromPTS = sec.GetBool("dts_from_pts", true)
 	// Default layout groups by camera then date then hour, so each
@@ -375,7 +379,11 @@ func New(opts Options) (*Engine, error) {
 		if err != nil {
 			return nil, fmt.Errorf("open index: %w", err)
 		}
-		pb = &playback.Handler{Index: idx, CacheDir: opts.CacheDir, GapMessage: opts.GapMessage, NoVideoMessage: opts.NoVideoMessage}
+		pb = &playback.Handler{
+			Index: idx, CacheDir: opts.CacheDir,
+			GapMessage: opts.GapMessage, GapTimeFormat: opts.GapTimeFormat,
+			GapTimeZone: opts.GapTimeZone, NoVideoMessage: opts.NoVideoMessage,
+		}
 	}
 	var relay *liverelay.Relay
 	if opts.RelayEnabled {

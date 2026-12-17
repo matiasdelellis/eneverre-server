@@ -293,6 +293,22 @@ func TestStartHonorsInitialPaused(t *testing.T) {
 	}
 }
 
+func TestOptionsGapTime(t *testing.T) {
+	o := OptionsFromSection(config.Section{}, "")
+	if o.GapTimeFormat != "2006-01-02 15:04:05" || o.GapTimeZone != "utc" {
+		t.Fatalf("gap time defaults = %q/%q", o.GapTimeFormat, o.GapTimeZone)
+	}
+	o = OptionsFromSection(config.Section{
+		"gap_message":     "NO RECORDING\\n{start} -> {end}",
+		"gap_time_format": "15:04:05",
+		"gap_timezone":    "local",
+	}, "")
+	if o.GapMessage != "NO RECORDING\\n{start} -> {end}" ||
+		o.GapTimeFormat != "15:04:05" || o.GapTimeZone != "local" {
+		t.Fatalf("gap options = %q / %q / %q", o.GapMessage, o.GapTimeFormat, o.GapTimeZone)
+	}
+}
+
 func TestOptionsUDPBufferSizes(t *testing.T) {
 	o := OptionsFromSection(config.Section{
 		"udp_read_buffer_size":  "8M",
