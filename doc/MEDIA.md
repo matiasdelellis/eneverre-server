@@ -176,6 +176,22 @@ In HLS those segments get their own avc3 init (`init.mp4?…&fill=1`, the
 placeholder carries its own SPS) bracketed by discontinuities; `/get` fills them
 along with the coverage gaps. Like the gap fill, this is H264-only.
 
+### Camera health
+
+`GET /api/status` (and the web status screen) reports, per camera, what an
+instantaneous "connected" hides:
+
+- `health`: how many times the video dropped in the last 24 hours, for how long
+  in total, and when and why it last did. All the retries of one outage count
+  once, and a privacy or schedule pause is not an outage. The history is kept in
+  memory: `since` tells how far back it goes after a restart or after the camera
+  is edited.
+- `stream`: the codec, resolution and bitrate actually received.
+- `warnings`: `unstable` (10 or more drops), `resolution_mismatch` (the video is
+  not the configured `width`x`height`, typically a `source` pointing at the
+  substream) and `high_bitrate` (over 2.5 bit/s per pixel and 2 Mbit/s; only
+  reported on an unstable camera, as a likely cause).
+
 ### Low-disk safety
 
 A naive recorder happily writes until the disk is full, at which point every

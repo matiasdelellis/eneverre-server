@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   blankToNull,
   displayName,
+  formatBitrate,
   formatBytes,
   formatUptime,
   pad2,
@@ -36,6 +37,13 @@ test("formatBytes uses base-1024 units and guards invalid values", () => {
   assert.equal(formatBytes(-1), "—");
   assert.equal(formatBytes(NaN), "—");
   assert.equal(formatBytes("1024"), "—");
+});
+
+test("formatBitrate uses decimal units and guards invalid values", () => {
+  assert.equal(formatBitrate(6_500_000), "6.5 Mbit/s");
+  assert.equal(formatBitrate(480_400), "480 kbit/s");
+  assert.equal(formatBitrate(0), "—");
+  assert.equal(formatBitrate(undefined), "—");
 });
 
 test("formatUptime renders compact day/hour/minute/second spans", () => {

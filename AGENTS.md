@@ -898,7 +898,9 @@ path, not the normal way to manage cameras. To seed via INI on a fresh install:
   capability matrix so the UI hides playback for `viewer`, and PTZ/privacy/
   talk for `viewer`/`monitor`; the server still enforces every request.
 - **Admin status view** (`ui/js/views/status.js`): a `GET /api/status` overlay
-  (version, uptime, per-camera connected/recording/privacy, totals, and —
+  (version, uptime, per-camera connected/recording/privacy plus the actual
+  stream properties, 24h drop history and warnings — see `doc/MEDIA.md` →
+  Camera health —, totals, and —
   when recording is enabled — storage headroom) plus a persistent low-disk
   banner that polls the same endpoint every 30s and shows/hides based on
   `storage.low_space` (the engine's disk monitor crossing `[media]

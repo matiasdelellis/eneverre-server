@@ -31,6 +31,13 @@ export function formatBytes(n) {
   return `${s} ${units[i]}`;
 }
 
+// formatBitrate renders bits per second in decimal units, as cameras list it.
+export function formatBitrate(bps) {
+  if (typeof bps !== "number" || !Number.isFinite(bps) || bps <= 0) return "—";
+  if (bps >= 1e6) return `${(bps / 1e6).toFixed(1)} Mbit/s`;
+  return `${Math.max(1, Math.round(bps / 1e3))} kbit/s`;
+}
+
 // formatUptime turns a seconds count into a compact "3d 4h", "4h 12m" or
 // "12m" / "45s" string. Used by the server-status screen.
 export function formatUptime(seconds) {

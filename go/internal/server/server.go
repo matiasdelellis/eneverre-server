@@ -1142,6 +1142,63 @@ type statusCamera struct {
 	Privacy     bool   `json:"privacy"`
 	ScheduleOff bool   `json:"schedule_off"`
 	Enabled     bool   `json:"enabled"`
+	// Stream and Health are omitted for a camera the engine doesn't supervise.
+	Stream   *statusStream `json:"stream,omitempty"`
+	Health   *statusHealth `json:"health,omitempty"`
+	Warnings []string      `json:"warnings"`
+}
+
+// statusStream is the video the camera actually sends.
+type statusStream struct {
+	Codec      string `json:"codec"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	BitrateBPS int64  `json:"bitrate_bps"` // 0 until measured
+}
+
+// statusHealth summarizes the outages of the last 24h (or since Since).
+type statusHealth struct {
+	Since           time.Time  `json:"since"`
+	Drops           int        `json:"drops"`
+	DowntimeSeconds int64      `json:"downtime_seconds"`
+	Down            bool       `json:"down"`
+	LastDropAt      *time.Time `json:"last_drop_at,omitempty"`
+	LastCause       string     `json:"last_cause,omitempty"`
+}
+
+// Camera warnings reported by /api/status.
+const (
+	warnUnstable    = "unstable"
+	warnResolution  = "resolution_mismatch"
+	warnHighBitrate = "high_bitrate"
+
+	// unstableDrops is how many outages in the window make a camera unstable.
+	unstableDrops = 10
+)
+
+// cameraWarnings lists what an operator should look into. configW/configH are
+// the dimensions the camera is listed with.
+func cameraWarnings(st media.CameraStatus, configW, configH int) []string {
+	out := []string{}
+	unstable := st.Health.Drops >= unstableDrops
+	if unstable {
+		out = append(out, warnUnstable)
+	}
+	s := st.Stream
+	if s == nil || s.Width <= 0 || s.Height <= 0 {
+		return out
+	}
+	// Small values are an aspect ratio (the default is 16x9), not a resolution.
+	if configW >= 128 && configH >= 128 && (configW != s.Width || configH != s.Height) {
+		out = append(out, warnResolution)
+	}
+	// A high bitrate is a legitimate choice, so it is only pointed out as a
+	// likely cause when the camera is dropping: above 2.5 bit/s per pixel
+	// (about 5 Mbit/s at 1080p), and never below 2 Mbit/s.
+	if unstable && s.Bitrate > max(int64(s.Width)*int64(s.Height)*5/2, 2_000_000) {
+		out = append(out, warnHighBitrate)
+	}
+	return out
 }
 
 // cameraSettings is the per-camera live-settings snapshot served by
@@ -1233,12 +1290,24 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request) {
 	out := make([]statusCamera, 0, len(cams))
 	var connected, recording, privacyOn, disabled int
 	for _, c := range cams {
-		sc := statusCamera{ID: c.ID, Name: c.Name, Privacy: a.privacy[c.ID], ScheduleOff: a.schedOff[c.ID], Enabled: c.Enabled}
+		sc := statusCamera{ID: c.ID, Name: c.Name, Privacy: a.privacy[c.ID], ScheduleOff: a.schedOff[c.ID], Enabled: c.Enabled, Warnings: []string{}}
 		if st, ok := byID[c.ID]; ok {
 			sc.Connected = st.Connected
 			sc.AudioOnly = st.AudioOnly
 			sc.Recording = st.Recording
 			sc.MSEActive = st.MSEActive
+			sc.Warnings = cameraWarnings(st, c.Width, c.Height)
+			if s := st.Stream; s != nil {
+				sc.Stream = &statusStream{Codec: s.Codec, Width: s.Width, Height: s.Height, BitrateBPS: s.Bitrate}
+			}
+			h := st.Health
+			sc.Health = &statusHealth{
+				Since: h.Since, Drops: h.Drops, DowntimeSeconds: int64(h.Downtime.Seconds()),
+				Down: h.Down, LastCause: h.LastCause,
+			}
+			if !h.LastDrop.IsZero() {
+				sc.Health.LastDropAt = &h.LastDrop
+			}
 		}
 		if sc.Connected {
 			connected++

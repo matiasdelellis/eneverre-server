@@ -109,6 +109,46 @@ paths:
                         enabled:
                           type: boolean
                           description: Whether the camera is in service (default true).
+                        stream:
+                          type: object
+                          description: >-
+                            The video the camera actually sends. Omitted until
+                            its first frame.
+                          properties:
+                            codec: { type: string, enum: [H264, H265] }
+                            width: { type: integer }
+                            height: { type: integer }
+                            bitrate_bps:
+                              type: integer
+                              format: int64
+                              description: 10-second average; 0 until measured.
+                        health:
+                          type: object
+                          description: >-
+                            Outages in the last 24 hours, or since `since` when
+                            that is more recent (kept in memory, so a restart
+                            clears it). Omitted when the camera is not running.
+                            Privacy and schedule pauses are not outages.
+                          properties:
+                            since: { type: string, format: date-time }
+                            drops:
+                              type: integer
+                              description: Includes an outage in progress.
+                            downtime_seconds: { type: integer, format: int64 }
+                            down: { type: boolean }
+                            last_drop_at: { type: string, format: date-time }
+                            last_cause:
+                              type: string
+                              enum: [closed, stalled, timeout, unreachable, auth, not_found, codec, protocol]
+                        warnings:
+                          type: array
+                          description: >-
+                            unstable: 10 or more drops. resolution_mismatch: the
+                            video differs from the configured width/height.
+                            high_bitrate: only on an unstable camera.
+                          items:
+                            type: string
+                            enum: [unstable, resolution_mismatch, high_bitrate]
                   totals:
                     type: object
                     properties:

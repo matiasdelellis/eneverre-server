@@ -1,7 +1,7 @@
 <script>
   import { statusState } from "../js/views/status.svelte.js";
   import { t } from "../js/i18n.js";
-  import { formatBytes, formatUptime } from "../js/util/format.js";
+  import { formatBitrate, formatBytes, formatUptime } from "../js/util/format.js";
   import { icon } from "../js/ui/icons.js";
   import StatusDot from "./StatusDot.svelte";
 
@@ -13,6 +13,57 @@
       ? Math.min(100, Math.round(((storage.used_bytes || 0) / storage.total_bytes) * 100))
       : 0,
   );
+
+  // "1920×1080 · H264 · 1.5 Mbit/s": what the camera really sends.
+  function streamLine(s) {
+    const parts = [];
+    if (s.width && s.height) parts.push(`${s.width}×${s.height}`);
+    if (s.codec) parts.push(s.codec);
+    if (s.bitrate_bps) parts.push(formatBitrate(s.bitrate_bps));
+    return parts.join(" · ");
+  }
+
+  function healthLine(h) {
+    const now = Date.now();
+    const span = (now - Date.parse(h.since)) / 1000;
+    // The history lives in memory: soon after a restart it covers less than a day.
+    const period = span >= 86000
+      ? t("status.period_day")
+      : t("status.period_since", { time: formatUptime(Math.max(0, span)) });
+    if (!h.drops) return t("status.no_drops", { period });
+    const vars = {
+      n: h.drops,
+      period,
+      down: formatUptime(h.downtime_seconds),
+      ago: formatUptime(Math.max(0, (now - Date.parse(h.last_drop_at)) / 1000)),
+      cause: causeLabel(h.last_cause),
+    };
+    if (h.down) return t("status.down_now", vars);
+    return h.drops === 1 ? t("status.one_drop", vars) : t("status.drops", vars);
+  }
+
+  function causeLabel(cause) {
+    switch (cause) {
+      case "closed": return t("status.cause_closed");
+      case "stalled": return t("status.cause_stalled");
+      case "timeout": return t("status.cause_timeout");
+      case "unreachable": return t("status.cause_unreachable");
+      case "auth": return t("status.cause_auth");
+      case "not_found": return t("status.cause_not_found");
+      case "codec": return t("status.cause_codec");
+      default: return t("status.cause_protocol");
+    }
+  }
+
+  // Unknown codes (a newer server) are skipped.
+  function warningLabel(w) {
+    switch (w) {
+      case "unstable": return t("status.warn_unstable");
+      case "resolution_mismatch": return t("status.warn_resolution");
+      case "high_bitrate": return t("status.warn_bitrate");
+      default: return "";
+    }
+  }
 
   function yesNo(on) {
     return on ? t("status.yes") : t("status.no");
@@ -101,6 +152,15 @@
           <div><StatusDot on={c.mse_active} label={yesNo(c.mse_active)} /></div>
           <div><StatusDot on={c.privacy} label={yesNo(c.privacy)} /></div>
           <div><StatusDot on={c.enabled} label={yesNo(c.enabled)} /></div>
+          {#if c.stream || c.health}
+            <div class="status-cam-detail">
+              {#if c.stream}<span>{streamLine(c.stream)}</span>{/if}
+              {#if c.health}<span class:status-cam-down={c.health.down}>{healthLine(c.health)}</span>{/if}
+              {#each (c.warnings || []).map(warningLabel).filter(Boolean) as w (w)}
+                <span class="status-badge status-badge-low">{@html icon("alert-triangle")}<span>{w}</span></span>
+              {/each}
+            </div>
+          {/if}
         </div>
       {:else}
         <div class="users-row status-cam-row"><div class="muted">{t("status.no_cameras")}</div></div>

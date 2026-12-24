@@ -149,6 +149,8 @@ type Recorder struct {
 	OnSource     func(*description.Session) error
 	OnRTP        func(*description.Media, *rtp.Packet)
 	OnSourceLost func()
+	// OnVideo (optional) is called once per session, on its first video frame.
+	OnVideo func()
 
 	// Live web (MSE) hooks (optional). OnLiveTracks is called once the fMP4
 	// tracks are known; OnLiveSample is called for every finalized sample.
@@ -226,6 +228,8 @@ type Recorder struct {
 	// when video is actually flowing into the recording and live view: it is
 	// what IsConnected reports.
 	lastFrameNano atomic.Int64
+	// stream holds the camera's actual video properties; see Stream.
+	stream atomic.Pointer[StreamInfo]
 	// audioOnlyRetries counts consecutive reconnects forced while only audio
 	// flowed; reset as soon as a connection delivers video.
 	audioOnlyRetries atomic.Int32
@@ -511,7 +515,10 @@ func (r *Recorder) Start() error {
 	}
 
 	// --- video callback ---
-	c.OnPacketRTP(videoMedia, videoForma, func(pkt *rtp.Packet) {
+	frameBefore := r.lastFrameNano.Load() // of a previous session
+	gotVideo := false
+	var meter streamMeter
+	onPacket := func(pkt *rtp.Packet) {
 		if pkt.SSRC != 0 {
 			r.videoSSRC.Store(pkt.SSRC)
 		}
@@ -527,6 +534,20 @@ func (r *Recorder) Start() error {
 			return
 		}
 		assemble(pkt)
+	}
+	c.OnPacketRTP(videoMedia, videoForma, func(pkt *rtp.Packet) {
+		onPacket(pkt)
+		bitrate := meter.add(len(pkt.Payload), time.Now())
+		first := !gotVideo && r.lastFrameNano.Load() != frameBefore
+		if first || (gotVideo && bitrate > 0) {
+			r.publishStream(bitrate)
+		}
+		if first {
+			gotVideo = true
+			if r.OnVideo != nil {
+				r.OnVideo()
+			}
+		}
 	})
 
 	// publish fMP4 track config to the live web broadcaster (if wired)
@@ -693,6 +714,15 @@ func (r *Recorder) IsConnected() bool {
 		return false
 	}
 	return time.Since(time.Unix(0, last)) <= noVideoTimeout+2*time.Second
+}
+
+// LastVideo returns when the last video frame arrived (zero if none ever did).
+func (r *Recorder) LastVideo() time.Time {
+	last := r.lastFrameNano.Load()
+	if last == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, last)
 }
 
 // IsAudioOnly reports whether the camera is delivering audio but no video: its

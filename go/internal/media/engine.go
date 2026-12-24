@@ -304,6 +304,7 @@ type Engine struct {
 // with a fresh session.
 type camCtrl struct {
 	rec      *recorder.Recorder
+	health   *healthLog
 	mu       sync.Mutex
 	paused   bool          // privacy pause
 	resumeCh chan struct{} // closed to wake waiters; replaced on each resume
@@ -1020,7 +1021,14 @@ func (e *Engine) startCamera(cam camera.Camera, mseOn, relayOn, record bool) {
 	// this camera's loop; an engine Close() cancels the parent and so tears every
 	// camera down too.
 	camCtx, camCancel := context.WithCancel(e.ctx)
-	ctrl := &camCtrl{rec: rec, resumeCh: make(chan struct{}), cancel: camCancel, done: make(chan struct{})}
+	health := newHealthLog(time.Now())
+	// videoUp is set by the session's first frame and read once Start returned.
+	var videoUp atomic.Bool
+	rec.OnVideo = func() {
+		videoUp.Store(true)
+		health.up(time.Now())
+	}
+	ctrl := &camCtrl{rec: rec, health: health, resumeCh: make(chan struct{}), cancel: camCancel, done: make(chan struct{})}
 
 	// Abort a connect in flight when privacy or removal landed after the
 	// loop's pause check: rec.Close() at that point may have had no client to
@@ -1046,6 +1054,9 @@ func (e *Engine) startCamera(cam camera.Camera, mseOn, relayOn, record bool) {
 		for {
 			// Park here while the camera is in privacy: the loop must not
 			// reconnect until privacy is turned off (SetPrivacy resumes it).
+			if ctrl.isPaused() {
+				health.up(time.Now()) // a pause is not an outage
+			}
 			ctrl.waitWhilePaused(camCtx)
 			if camCtx.Err() != nil {
 				return
@@ -1054,12 +1065,20 @@ func (e *Engine) startCamera(cam camera.Camera, mseOn, relayOn, record bool) {
 			// (10s) turns a silent stall on a flaky/far camera into an error, so
 			// this loop reconnects instead of hanging forever.
 			backoff := time.Second
+			videoUp.Store(false)
 			err := rec.Start()
 			// If privacy paused us, rec.Close() unblocked Start; skip the
 			// reconnect log/backoff and loop straight back to park.
 			if ctrl.isPaused() {
 				slog.Info("media/recorder paused (privacy)", "camera", id)
 				continue
+			}
+			if camCtx.Err() == nil {
+				start := time.Now()
+				if videoUp.Load() {
+					start = rec.LastVideo() // a stall is only noticed later
+				}
+				health.down(start, dropCause(err))
 			}
 			if err != nil {
 				if errors.Is(err, recorder.ErrNoSupportedVideo) {
@@ -1202,6 +1221,8 @@ type CameraStatus struct {
 	Paused    bool // privacy-paused (recording + transmission stopped)
 	MSEActive bool // live MSE broadcaster has an active source
 	Recording bool // the engine is writing segments to disk for this camera
+	Health    CameraHealth
+	Stream    *recorder.StreamInfo // what the camera sends; nil until its first frame
 }
 
 // Status returns a snapshot of every camera supervised by the engine. The
@@ -1220,7 +1241,11 @@ func (e *Engine) Status() []CameraStatus {
 		if lb, ok := e.broadcasters[id]; ok {
 			s.MSEActive = lb.IsRunning()
 		}
+		if ctrl.health != nil {
+			s.Health = ctrl.health.snapshot(time.Now())
+		}
 		if ctrl.rec != nil {
+			s.Stream = ctrl.rec.Stream()
 			s.Connected = ctrl.rec.IsConnected()
 			s.AudioOnly = ctrl.rec.IsAudioOnly()
 			s.Recording = ctrl.rec.Record && (s.Connected || s.AudioOnly)
