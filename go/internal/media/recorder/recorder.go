@@ -453,7 +453,7 @@ func (r *Recorder) Start() error {
 			if !ok {
 				return
 			}
-			au, err2 := dec.Decode(pkt)
+			au, ts, err2 := dec.Decode2(pkt)
 			if err2 != nil {
 				if !errors.Is(err2, rtph264.ErrNonStartingPacketAndNoPrevious) &&
 					!errors.Is(err2, rtph264.ErrMorePacketsNeeded) {
@@ -462,7 +462,7 @@ func (r *Recorder) Start() error {
 				return
 			}
 			r.mu.Lock()
-			r.processH264(videoTrack, au, pts, time.Now())
+			r.processH264(videoTrack, au, frameTimestamp(pts, ts, pkt.Timestamp), time.Now())
 			r.mu.Unlock()
 		}
 	case h265Forma != nil:
@@ -487,7 +487,7 @@ func (r *Recorder) Start() error {
 			if !ok {
 				return
 			}
-			au, err2 := dec.Decode(pkt)
+			au, ts, err2 := dec.Decode2(pkt)
 			if err2 != nil {
 				if !errors.Is(err2, rtph265.ErrNonStartingPacketAndNoPrevious) &&
 					!errors.Is(err2, rtph265.ErrMorePacketsNeeded) {
@@ -496,7 +496,7 @@ func (r *Recorder) Start() error {
 				return
 			}
 			r.mu.Lock()
-			r.processH265(videoTrack, au, pts, time.Now())
+			r.processH265(videoTrack, au, frameTimestamp(pts, ts, pkt.Timestamp), time.Now())
 			r.mu.Unlock()
 		}
 	}

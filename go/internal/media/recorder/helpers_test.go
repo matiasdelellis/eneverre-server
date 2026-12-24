@@ -38,3 +38,19 @@ func TestMultiplyAndDivideNoOverflow(t *testing.T) {
 		t.Fatalf("timestampToDuration(%d, 90000) = %v, want %v", ticks, got, want)
 	}
 }
+
+func TestFrameTimestamp(t *testing.T) {
+	for _, tc := range []struct {
+		pts        int64
+		frame, pkt uint32
+		want       int64
+	}{
+		{9000, 5000, 5000, 9000},             // completed by its own last packet
+		{9000, 5000, 8600, 5400},             // completed by the next frame
+		{9000, 0xFFFFFF00, 3600 - 256, 5400}, // across the RTP wraparound
+	} {
+		if got := frameTimestamp(tc.pts, tc.frame, tc.pkt); got != tc.want {
+			t.Errorf("frameTimestamp(%d, %d, %d) = %d, want %d", tc.pts, tc.frame, tc.pkt, got, tc.want)
+		}
+	}
+}
