@@ -413,3 +413,42 @@ func TestRecoverSkipsIndexedBeforeWindow(t *testing.T) {
 		t.Fatalf("recovered %d segments, want only the orphan", n)
 	}
 }
+
+// One old row with a bogus duration must not push the scan window past the
+// newest footage, or every orphan after it would be missed.
+func TestRecoverIgnoresOldBogusDuration(t *testing.T) {
+	dir := t.TempDir()
+	recordPath := filepath.Join(dir, testRecordPathTail)
+	idx, err := index.Open(filepath.Join(dir, "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+
+	stream := uuid.New()
+	base := time.Date(2026, 7, 16, 10, 0, 0, 0, time.Local)
+	for i := range 30 {
+		start := base.Add(time.Duration(i) * time.Minute)
+		p := recstore.Path{Start: start, Path: "cam1"}.Encode(recstore.PathAddExtension(recordPath))
+		writeSegment(t, p, stream, uint64(i), start, 60, 90000)
+		dur := 60.0
+		if i == 0 {
+			dur = 90 * 24 * 3600
+		}
+		if i == 29 {
+			break // the orphan
+		}
+		if err := idx.Insert(index.Segment{
+			Fpath: p, Path: "cam1", Start: start, Duration: dur, SegmentNumber: uint64(i), StreamID: stream.String(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, _, err := Recover(idx, recordPath, "cam1", time.Minute, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("recovered %d segments, want the orphan", n)
+	}
+}

@@ -80,15 +80,15 @@ func Recover(idx *index.Index, recordPath, camera string, segmentDuration time.D
 		back = minBackMargin
 	}
 
-	tl, err := idx.Timeline(camera)
+	lastEnd, ok, err := idx.LastEnd(camera)
 	if err != nil {
-		return 0, 0, fmt.Errorf("timeline: %w", err)
+		return 0, 0, fmt.Errorf("last segment: %w", err)
 	}
 
 	var from, hardTo time.Time
 	now := time.Now()
-	if tl.Count > 0 && !tl.End.IsZero() {
-		from = tl.End.Add(-back)
+	if ok {
+		from = lastEnd.Add(-back)
 	} else {
 		// No watermark for this camera: only a first segment orphaned by a crash
 		// moments after start could exist. Scan the recent window without

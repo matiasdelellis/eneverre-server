@@ -838,12 +838,12 @@ func (e *Engine) AddCamera(cam camera.Camera) (camera.Features, bool) {
 //     and safe alongside the live recorder.
 func (e *Engine) recoverCamera(id string) {
 	logf := func(fm string, a ...any) { slog.Debug("media/recovery[" + id + "]: " + fmt.Sprintf(fm, a...)) }
-	tl, err := e.idx.Timeline(id)
+	indexed, err := e.idx.HasRecordings(id)
 	if err != nil {
-		slog.Warn("media/recovery timeline failed", "camera", id, "err", err)
+		slog.Warn("media/recovery index lookup failed", "camera", id, "err", err)
 		return
 	}
-	if tl.Count > 0 {
+	if indexed {
 		n, dur, rerr := recovery.Recover(e.idx, e.opts.RecordPath, id, e.opts.SegmentDuration, logf)
 		switch {
 		case rerr != nil:

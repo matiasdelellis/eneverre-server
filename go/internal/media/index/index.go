@@ -303,6 +303,26 @@ func (i *Index) HasRecordings(path string) (bool, error) {
 	return n != 0, err
 }
 
+// LastEnd returns when a path's newest footage ends; ok is false when it has
+// none. Unlike Timeline it reads only the newest rows, so it stays fast with a
+// cold cache: Timeline visits every row of the path, which on a spinning disk
+// takes seconds per camera.
+func (i *Index) LastEnd(path string) (end time.Time, ok bool, err error) {
+	// A few rows rather than one: segments may overlap slightly around a
+	// reconnection, so the last to start isn't always the last to end.
+	var ns sql.NullInt64
+	err = i.db.QueryRow(
+		`SELECT MAX(end_ns) FROM (
+			SELECT start_ns+duration_ns AS end_ns FROM segments
+			WHERE path=? ORDER BY start_ns DESC LIMIT 5)`,
+		path,
+	).Scan(&ns)
+	if err != nil || !ns.Valid {
+		return time.Time{}, false, err
+	}
+	return time.Unix(0, ns.Int64), true, nil
+}
+
 // Timeline returns the recorded extent (first start .. last end) of a path.
 // This is the cheap answer to "hasta cuándo hay grabación".
 func (i *Index) Timeline(path string) (Timeline, error) {
