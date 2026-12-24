@@ -377,3 +377,39 @@ func TestRecoverTornLastFragment(t *testing.T) {
 		})
 	}
 }
+
+// A directory holds a whole hour, so it has indexed segments from before the
+// scan window. They are not orphans: counting (and measuring) them again made
+// every restart late in the hour slower.
+func TestRecoverSkipsIndexedBeforeWindow(t *testing.T) {
+	dir := t.TempDir()
+	recordPath := filepath.Join(dir, testRecordPathTail)
+	idx, err := index.Open(filepath.Join(dir, "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer idx.Close()
+
+	stream := uuid.New()
+	base := time.Date(2026, 7, 16, 10, 0, 0, 0, time.Local)
+	for i := range 20 {
+		start := base.Add(time.Duration(i) * time.Minute)
+		p := recstore.Path{Start: start, Path: "cam1"}.Encode(recstore.PathAddExtension(recordPath))
+		writeSegment(t, p, stream, uint64(i), start, 60, 90000)
+		if i == 19 {
+			break // the orphan
+		}
+		if err := idx.Insert(index.Segment{
+			Fpath: p, Path: "cam1", Start: start, Duration: 60, SegmentNumber: uint64(i), StreamID: stream.String(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, _, err := Recover(idx, recordPath, "cam1", time.Minute, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("recovered %d segments, want only the orphan", n)
+	}
+}

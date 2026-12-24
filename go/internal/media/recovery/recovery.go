@@ -100,17 +100,6 @@ func Recover(idx *index.Index, recordPath, camera string, segmentDuration time.D
 	}
 	hardTo = from.Add(back + maxForwardScan)
 
-	// Files already indexed within the window — skipped without opening them.
-	fromP, toP := from, hardTo
-	indexedSegs, err := idx.Range(camera, &fromP, &toP)
-	if err != nil {
-		return 0, 0, fmt.Errorf("range: %w", err)
-	}
-	indexed := make(map[string]struct{}, len(indexedSegs))
-	for _, s := range indexedSegs {
-		indexed[s.Fpath] = struct{}{}
-	}
-
 	// The directories the window maps to, in chronological order. Stepping by a
 	// minute and de-duplicating covers hour/day layouts alike; the finest sane
 	// directory granularity is a minute, so no directory is skipped.
@@ -154,7 +143,16 @@ func Recover(idx *index.Index, recordPath, camera string, segmentDuration time.D
 
 		for _, name := range names {
 			full := filepath.Join(dir, name)
-			if _, ok := indexed[full]; ok || !belongs(full) {
+			if !belongs(full) {
+				continue
+			}
+			// Already indexed: skip without opening it. Looked up per file,
+			// because a directory (an hour, a day) also holds segments from
+			// well before the window; measuring those again would delay the
+			// start of recording.
+			if ok, herr := idx.Has(full); herr != nil {
+				return recovered, total, fmt.Errorf("index lookup: %w", herr)
+			} else if ok {
 				continue
 			}
 			seg, perr := probe(full, camera)

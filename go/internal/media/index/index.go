@@ -184,6 +184,13 @@ func (i *Index) Insert(s Segment) error {
 	return err
 }
 
+// Has reports whether a segment file is indexed (a primary-key lookup).
+func (i *Index) Has(fpath string) (bool, error) {
+	var ok bool
+	err := i.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM segments WHERE fpath = ?)`, fpath).Scan(&ok)
+	return ok, err
+}
+
 // Expired returns up to `limit` segments that ended at or before cutoff
 // (oldest first). Use limit > 0 to bound the result set and the time
 // the read transaction is held; the retention cleaner iterates with a
