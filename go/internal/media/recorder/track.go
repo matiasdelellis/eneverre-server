@@ -34,6 +34,23 @@ type recTrack struct {
 	startInitialized bool
 	startDTS         time.Duration
 	startNTP         time.Time
+
+	/**
+	 * Delivery delay tracking (see arrivalTime). baseDrift is the drift of
+	 * samples that arrive on time; lateSince is when the current run of late
+	 * ones began, zero when samples are on time.
+	 */
+	baseDrift time.Duration
+	lateSince time.Time
+}
+
+// anchor sets the recording clock reference to a sample.
+func (t *recTrack) anchor(dts time.Duration, ntp time.Time) {
+	t.startDTS = dts
+	t.startNTP = ntp
+	t.startInitialized = true
+	t.baseDrift = 0
+	t.lateSince = time.Time{}
 }
 
 /**
@@ -52,6 +69,46 @@ const maxSampleGap = 5 * time.Second
  */
 const ntpDriftTolerance = 5 * time.Second
 
+// lateTolerance is how much later than usual a sample may arrive before its
+// arrival time stops being taken as its capture time.
+const lateTolerance = time.Second
+
+// maxLatePeriod is how long samples may keep arriving late before the delay is
+// taken as permanent (the camera's clock paused) rather than a backlog that is
+// still draining.
+const maxLatePeriod = 10 * time.Second
+
+// arrivalTime returns the wall-clock time to record for a sample that arrived
+// at smp.ntp. When the network stalls, TCP holds the samples back and then
+// delivers them in a burst: they arrive late, but the camera's timestamps
+// still say when each was captured. Taking the arrival time would look like a
+// clock jump, cutting the recording and stamping the backlog seconds late, so
+// the stream clock is used until the delay is gone. If it doesn't go away the
+// arrival time is returned again and the drift detector decides.
+func (t *recTrack) arrivalTime(smp *sample) time.Time {
+	if !t.startInitialized {
+		return smp.ntp
+	}
+	elapsed := timestampToDuration(smp.dts, int(t.clockRate)) - t.startDTS
+	drift := smp.ntp.Sub(t.startNTP) - elapsed
+	if drift <= t.baseDrift+lateTolerance {
+		t.baseDrift = min(t.baseDrift, drift)
+		t.lateSince = time.Time{}
+		return smp.ntp
+	}
+	if t.lateSince.IsZero() {
+		t.lateSince = smp.ntp
+		t.r.Logf("track %d arriving %s late, keeping the stream clock",
+			t.initTrack.ID, (drift - t.baseDrift).Round(time.Millisecond))
+	}
+	if smp.ntp.Sub(t.lateSince) > maxLatePeriod {
+		t.baseDrift = drift
+		t.lateSince = time.Time{}
+		return smp.ntp
+	}
+	return t.startNTP.Add(elapsed + t.baseDrift)
+}
+
 // write buffers one sample of lookahead (to compute the previous sample's
 // duration) and drives segment creation/rotation. Caller must hold r.mu.
 //
@@ -64,6 +121,7 @@ func (t *recTrack) write(smp *sample) {
 		r.hasVideo = true
 	}
 
+	smp.ntp = t.arrivalTime(smp)
 	smp, t.nextSample = t.nextSample, smp
 	if smp == nil {
 		return
@@ -77,9 +135,7 @@ func (t *recTrack) write(smp *sample) {
 	// finalized and the next one starts on a keyframe instead of writing a
 	// bogus multi-minute sample. Same detector and tolerance as MediaMTX.
 	if !t.startInitialized {
-		t.startDTS = dts
-		t.startNTP = smp.ntp
-		t.startInitialized = true
+		t.anchor(dts, smp.ntp)
 	} else {
 		drift := smp.ntp.Sub(t.startNTP) - (dts - t.startDTS)
 		if drift < -ntpDriftTolerance || drift > ntpDriftTolerance {
@@ -94,8 +150,7 @@ func (t *recTrack) write(smp *sample) {
 			r.resyncKeyframe = true
 			// Re-anchor on the new time base so the following samples are not
 			// seen as drifted again; the outage stays a gap between segments.
-			t.startDTS = dts
-			t.startNTP = smp.ntp
+			t.anchor(dts, smp.ntp)
 			return
 		}
 	}
