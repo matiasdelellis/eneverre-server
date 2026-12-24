@@ -365,6 +365,9 @@ All code lives under `go/` (module `eneverre`).
     behind: `Recover` runs per camera at startup and scans only the recent
     tail, `Reindex` rescans everything and is what `--reindex` drives. Both
     keep existing rows and add only what's missing.
+  - `fragments` — `Complete` bounds a segment file to its whole moof+mdat
+    pairs, so a last fragment torn by a crash is ignored by both `recovery`
+    and `playback` instead of making the file unreadable.
   - `probe.go` — one-shot RTSP probe (codec, resolution) used by
     `POST /api/cameras/probe` so the UI can validate a `source` URL before
     the camera is saved.

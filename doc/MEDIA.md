@@ -214,7 +214,9 @@ stream id and segment number in its `mtxi` box, and its real duration is summed
 from its fragments, so a single file yields everything the index needs (the
 unwritten `mvhd` duration is ignored). Recovery of the in-progress segment is
 therefore bounded to at most `part_duration` of un-flushed data lost to the
-crash — the recovery-point objective.
+crash — the recovery-point objective. If the crash cut the last fragment short
+(or left a zero-filled tail), only that fragment is lost: recovery and playback
+ignore it and keep everything before it.
 
 The scan is cheap and independent of how much footage exists: orphans from a
 crash are always the newest segment(s), so it walks only **forward** from the

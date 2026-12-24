@@ -11,6 +11,7 @@ import (
 	amp4 "github.com/abema/go-mp4"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
 
+	"eneverre/internal/media/fragments"
 	"eneverre/internal/media/mtxi"
 )
 
@@ -22,7 +23,6 @@ const (
 var errTerminated = errors.New("terminated")
 
 type readSeekerAt interface {
-	io.Reader
 	io.Seeker
 	io.ReaderAt
 }
@@ -156,15 +156,25 @@ func readHeader(r io.ReadSeeker) (*fmp4.Init, time.Duration, error) {
 // muxParts reads the moof/mdat fragments of one segment and feeds samples to
 // the muxer, shifting DTS by startDTS and stopping once duration is reached.
 // Returns the actual duration muxed from this segment. A non-nil fill splices
-// its placeholder into the spans where the segment has no video.
+// its placeholder into the spans where the segment has no video. A last fragment
+// cut short by a crash is ignored: what precedes it still plays.
 func muxParts(
-	r readSeekerAt,
+	file readSeekerAt,
 	startDTS time.Duration,
 	duration time.Duration,
 	tracks []*fmp4.InitTrack,
 	m muxer,
 	fill *videoFill,
 ) (time.Duration, error) {
+	size, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, err
+	}
+	r, err := fragments.Complete(file, size)
+	if err != nil {
+		return 0, err
+	}
+
 	var startDTSMP4 int64
 	var durationMP4 int64
 	moofOffset := uint64(0)
@@ -174,7 +184,7 @@ func muxParts(
 	var segmentDuration time.Duration
 	breakAtNextMdat := false
 
-	_, err := amp4.ReadBoxStructure(r, func(h *amp4.ReadHandle) (any, error) {
+	_, err = amp4.ReadBoxStructure(r, func(h *amp4.ReadHandle) (any, error) {
 		switch h.BoxInfo.Type.String() {
 		case "moof":
 			moofOffset = h.BoxInfo.Offset

@@ -2,6 +2,7 @@ package recovery
 
 import (
 	"context"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -329,5 +330,50 @@ func TestReindexSharedDirLayoutOnlyOwnCamera(t *testing.T) {
 	}
 	if segs, _ := idx.Range("cam", nil, nil); len(segs) != 1 || !strings.Contains(segs[0].Fpath, string(filepath.Separator)+"cam_") {
 		t.Errorf("cam's index = %+v, want just its own file", segs)
+	}
+}
+
+// A crash can cut the last fragment short. The rest of the segment must still
+// be recovered, with the duration of its complete fragments only.
+func TestRecoverTornLastFragment(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "whole.mp4")
+	writeSegment(t, src, uuid.New(), 0, time.Unix(1_700_000_000, 0), 60, 90000/30)
+	whole, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frag := []byte(nil)
+	if i := strings.Index(string(whole), "moof"); i >= 4 {
+		frag = append(frag, whole[i-4:]...)
+	} else {
+		t.Fatal("no moof in the test segment")
+	}
+	// Move the second fragment to 2s (tfdt version 1: 4 bytes of flags, then
+	// the 64-bit base time) so counting it would show in the duration.
+	i := strings.Index(string(frag), "tfdt")
+	binary.BigEndian.PutUint64(frag[i+8:], 2*90000)
+
+	for name, tc := range map[string]struct {
+		tail int
+		want time.Duration
+	}{
+		"torn moof":      {40, 2 * time.Second},
+		"torn mdat":      {len(frag) - 10, 2 * time.Second},
+		"whole fragment": {len(frag), 4 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "torn.mp4")
+			data := append(append([]byte{}, whole...), frag[:tc.tail]...)
+			if err := os.WriteFile(p, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			seg, err := probe(p, "cam1")
+			if err != nil {
+				t.Fatalf("probe: %v", err)
+			}
+			if seg.Duration != tc.want.Seconds() {
+				t.Errorf("duration = %vs, want %v", seg.Duration, tc.want)
+			}
+		})
 	}
 }

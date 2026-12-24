@@ -41,6 +41,7 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
 	"github.com/google/uuid"
 
+	"eneverre/internal/media/fragments"
 	"eneverre/internal/media/index"
 	"eneverre/internal/media/mtxi"
 	"eneverre/internal/media/recstore"
@@ -237,8 +238,8 @@ func Reindex(ctx context.Context, idx *index.Index, recordPath, camera string, l
 		}
 		seg, perr := probe(path, camera)
 		if perr != nil {
-			// A file still being written (the live recorder's open segment) or a
-			// truncated one can't be parsed yet; the recorder indexes it at close.
+			// No complete fragment yet (the live recorder's open segment, which
+			// it indexes at close) or a file that isn't a readable segment.
 			logf("skip unreadable %s: %v", path, perr)
 			return nil
 		}
@@ -339,12 +340,23 @@ func Measure(path string) (time.Duration, *index.VideoExtent, error) {
 // is the track's first).
 const stretchedSample = 5 * time.Second
 
+type readSeekerAt interface {
+	io.Seeker
+	io.ReaderAt
+}
+
 // measure walks a segment's fragments and returns its duration (the end of its
 // longest track) and its video extent (nil-free: Duration 0 when the segment
 // holds no video). Positions come from each fragment's tfdt, which is relative
-// to the segment start, so holes between fragments are accounted for.
-func measure(f io.ReadSeeker, tracks []*fmp4.InitTrack) (time.Duration, *index.VideoExtent, error) {
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
+// to the segment start, so holes between fragments are accounted for. A last
+// fragment cut short by a crash doesn't count, nor does it spoil the others.
+func measure(f readSeekerAt, tracks []*fmp4.InitTrack) (time.Duration, *index.VideoExtent, error) {
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, nil, err
+	}
+	r, err := fragments.Complete(f, size)
+	if err != nil {
 		return 0, nil, err
 	}
 	timeScales := make(map[uint32]uint32, len(tracks))
@@ -365,7 +377,7 @@ func measure(f io.ReadSeeker, tracks []*fmp4.InitTrack) (time.Duration, *index.V
 		videoStart time.Duration
 		videoEnd   time.Duration
 	)
-	_, err := amp4.ReadBoxStructure(f, func(h *amp4.ReadHandle) (any, error) {
+	_, err = amp4.ReadBoxStructure(r, func(h *amp4.ReadHandle) (any, error) {
 		switch h.BoxInfo.Type.String() {
 		case "moof", "traf":
 			return h.Expand()
