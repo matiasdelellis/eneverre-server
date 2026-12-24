@@ -138,9 +138,9 @@ func TestRecorderTranscodesCameraAudioToAAC(t *testing.T) {
 			for _, it := range tracks {
 				if m, ok := it.Codec.(*mcodecs.MPEG4Audio); ok {
 					audioTrack = it
-					if m.Config.SampleRate != tc.wantRate || m.Config.ChannelCount != tc.wantChan {
+					if m.Config.SampleRate != tc.wantRate || int(m.Config.ChannelConfig) != tc.wantChan {
 						t.Fatalf("audio codec = %d Hz/%d ch, want %d/%d",
-							m.Config.SampleRate, m.Config.ChannelCount, tc.wantRate, tc.wantChan)
+							m.Config.SampleRate, m.Config.ChannelConfig, tc.wantRate, tc.wantChan)
 					}
 				}
 			}

@@ -97,8 +97,10 @@ func parseLCConfig(conf []byte) (int, int, error) {
 	if r.ReadBits8(2) != 0 {
 		return 0, 0, errLCUnsupported
 	}
-	if r.ReadBit() != 0 && r.ReadBit() != 0 { // extensionFlag, extensionFlag3
-		return 0, 0, errLCUnsupported
+	if extensionFlag := r.ReadBit() != 0; extensionFlag {
+		if extensionFlag3 := r.ReadBit() != 0; extensionFlag3 {
+			return 0, 0, errLCUnsupported
+		}
 	}
 	if r.EOF {
 		return 0, 0, errLCData

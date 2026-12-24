@@ -61,7 +61,7 @@ func aacEncodable(f *format.MPEG4Audio) bool {
 	if c.Type != mpeg4audio.ObjectTypeAACLC || c.ExtensionType != 0 {
 		return false
 	}
-	if c.FrameLengthFlag || c.DependsOnCoreCoder || c.ChannelCount != 1 {
+	if c.FrameLengthFlag || c.DependsOnCoreCoder || c.ChannelConfig != 1 {
 		return false
 	}
 	return nativeaac.SupportsRate(uint32(c.SampleRate))
