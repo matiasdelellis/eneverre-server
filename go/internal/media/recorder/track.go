@@ -75,8 +75,15 @@ const lateTolerance = time.Second
 
 // maxLatePeriod is how long samples may keep arriving late before the delay is
 // taken as permanent (the camera's clock paused) rather than a backlog that is
-// still draining.
-const maxLatePeriod = 10 * time.Second
+// still draining. A saturated link hardly outpaces the camera, so catching up
+// takes much longer than the stall itself. Giving up too early stamps the
+// backlog late and then corrects it back as it drains, which shows as a false
+// gap followed by overlapping segments.
+const maxLatePeriod = time.Minute
+
+// maxLateness is the longest delay that can be a network backlog, which is
+// bounded by what the camera buffers. Anything later is a clock change.
+const maxLateness = 30 * time.Second
 
 // arrivalTime returns the wall-clock time to record for a sample that arrived
 // at smp.ntp. When the network stalls, TCP holds the samples back and then
@@ -93,6 +100,11 @@ func (t *recTrack) arrivalTime(smp *sample) time.Time {
 	drift := smp.ntp.Sub(t.startNTP) - elapsed
 	if drift <= t.baseDrift+lateTolerance {
 		t.baseDrift = min(t.baseDrift, drift)
+		t.lateSince = time.Time{}
+		return smp.ntp
+	}
+	if drift > t.baseDrift+maxLateness {
+		t.baseDrift = drift
 		t.lateSince = time.Time{}
 		return smp.ntp
 	}

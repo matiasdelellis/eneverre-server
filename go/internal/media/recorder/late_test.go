@@ -46,18 +46,20 @@ func TestNetworkStallKeepsFootageAndTime(t *testing.T) {
 	const from = 15 * time.Second
 	for name, tc := range map[string]struct {
 		stall time.Duration
-		speed int // how much faster than real time the backlog arrives
+		speed float64 // how much faster than real time the backlog arrives
 	}{
 		"3s stall":               {3 * time.Second, 50},
 		"8s stall":               {8 * time.Second, 50},
 		"8s stall, slow backlog": {8 * time.Second, 3},
+		// A saturated link barely outpaces the camera: 40s to catch up.
+		"8s stall, congested link": {8 * time.Second, 1.25},
 	} {
 		t.Run(name, func(t *testing.T) {
 			arrival := func(at time.Duration) time.Duration {
 				if at < from {
 					return at
 				}
-				return max(at, from+tc.stall+(at-from)/time.Duration(tc.speed))
+				return max(at, from+tc.stall+time.Duration(float64(at-from)/tc.speed))
 			}
 			t0, segs := lateFeed(t, 10*time.Second, 60*time.Second, arrival, same)
 
@@ -88,5 +90,22 @@ func TestCameraClockPauseResyncs(t *testing.T) {
 	last := segs[len(segs)-1]
 	if end := last.Start.Add(last.Duration).Sub(t0); !approx(end, 90*time.Second) {
 		t.Errorf("recording ends at +%v, want +90s", end)
+	}
+}
+
+// A delay too long to be a network backlog is a clock change: resync at once
+// instead of stamping the footage 40s behind for the whole maxLatePeriod.
+func TestLongDelayResyncsImmediately(t *testing.T) {
+	arrival := func(at time.Duration) time.Duration {
+		if at < 15*time.Second {
+			return at
+		}
+		return at + 40*time.Second
+	}
+	const total = 35 * time.Second
+	t0, segs := lateFeed(t, 10*time.Second, total, arrival, same)
+	last := segs[len(segs)-1]
+	if end := last.Start.Add(last.Duration).Sub(t0); !approx(end, arrival(total)) {
+		t.Errorf("recording ends at +%v, want +%v", end, arrival(total))
 	}
 }

@@ -153,8 +153,9 @@ what happened), so it is kept, and the outage never becomes a stretched sample:
   seconds, TCP delivers the held-back samples in a burst: late, but complete.
   Samples arriving more than 1s later than usual keep the time the stream clock
   gives them, so the backlog is recorded whole and at the time it was captured,
-  without triggering the resync above. If the delay lasts over 10s it is taken
-  as permanent (the camera's clock paused) and wall-clock applies again.
+  without triggering the resync above. A saturated link takes a while to catch
+  up, so the delay is only taken as permanent (the camera's clock paused), and
+  wall-clock applies again, after a minute, or at once if it exceeds 30s.
 - **Decode timestamps.** The H264/H265 DTS extractor (mediacommon, shared with
   MediaMTX) reads a lost frame's jump in picture order as B-frame reordering:
   each loss leaves a 1 ms frame and a PTS-DTS offset that only grows (0.6 s
